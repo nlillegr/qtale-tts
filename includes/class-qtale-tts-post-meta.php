@@ -96,6 +96,9 @@ class Qtale_TTS_Post_Meta {
 				background:#fef3ec;border:1px solid #fed7aa;color:#9a3412;
 				padding:9px 12px;border-radius:6px;font-size:12px;margin:0 0 10px;
 			}
+			#qtale-tts-post-meta .dashicons{
+				font-size:16px;width:16px;height:16px;line-height:1;vertical-align:text-bottom;margin-right:4px;
+			}
 		</style>
 
 		<?php
@@ -107,11 +110,11 @@ class Qtale_TTS_Post_Meta {
 		?>
 		<?php if ( empty( $s['api_key'] ) ) : ?>
 			<div class="qtale-pm-no-design">
-				<?php esc_html_e( '⚠ API-nøkkel mangler i Innstillinger → Q-Tale TTS.', 'qtale-tts' ); ?>
+				<span class="dashicons dashicons-warning"></span><?php esc_html_e( 'API-nøkkel mangler i Innstillinger → Q-Tale TTS.', 'qtale-tts' ); ?>
 			</div>
 		<?php elseif ( ! $has_player ) : ?>
 			<div class="qtale-pm-no-design">
-				<?php esc_html_e( '⚠ Velg en player-design under Innstillinger → Q-Tale TTS.', 'qtale-tts' ); ?>
+				<span class="dashicons dashicons-warning"></span><?php esc_html_e( 'Velg en player-design under Innstillinger → Q-Tale TTS.', 'qtale-tts' ); ?>
 			</div>
 		<?php else : ?>
 			<div class="qtale-pm-status <?php echo $effective ? 'on' : 'off'; ?>">
@@ -172,7 +175,7 @@ class Qtale_TTS_Post_Meta {
 
 		<?php if ( $design_id && $post->post_status === 'publish' ) : ?>
 			<button type="button" class="qtale-pm-gen" id="qtale-pm-gen-btn" data-post-id="<?php echo esc_attr( $post->ID ); ?>">
-				⚡ <?php esc_html_e( 'Generér audio for alle språk nå', 'qtale-tts' ); ?>
+				<span class="dashicons dashicons-controls-volumeon"></span><?php esc_html_e( 'Generér audio for alle språk nå', 'qtale-tts' ); ?>
 			</button>
 			<div id="qtale-pm-gen-result" style="margin-top:8px;font-size:11px;"></div>
 		<?php endif; ?>
@@ -181,10 +184,17 @@ class Qtale_TTS_Post_Meta {
 		(function(){
 			const btn = document.getElementById('qtale-pm-gen-btn');
 			if (!btn) return;
+			const msgScheduling = '<?php echo esc_js( __( 'Planlegger generering …', 'qtale-tts' ) ); ?>';
+			const msgScheduled  = '<?php
+				/* translators: %1$s: number of language jobs, %2$s: estimated minutes */
+				echo esc_js( __( '%1$s språk-jobber planlagt (~%2$s min)', 'qtale-tts' ) );
+			?>';
+			const msgFailed     = '<?php echo esc_js( __( 'Mislyktes', 'qtale-tts' ) ); ?>';
+			const msgErrorPfx   = '<?php echo esc_js( __( 'Feil:', 'qtale-tts' ) ); ?> ';
 			btn.addEventListener('click', async () => {
 				const res = document.getElementById('qtale-pm-gen-result');
 				btn.disabled = true;
-				res.textContent = '⏳ Planlegger generering …';
+				res.textContent = msgScheduling;
 				res.style.color = '#64748b';
 				try {
 					const fd = new FormData();
@@ -194,14 +204,18 @@ class Qtale_TTS_Post_Meta {
 					const r = await fetch(ajaxurl, { method:'POST', body: fd, credentials:'same-origin' });
 					const j = await r.json();
 					if (j.success) {
-						res.textContent = '✓ ' + j.data.scheduled + ' språk-jobber planlagt (~' + Math.ceil(j.data.scheduled * 4 / 60) + ' min)';
+						res.textContent = (j.data && j.data.note)
+							? j.data.note
+							: msgScheduled
+								.replace('%1$s', String(j.data.scheduled))
+								.replace('%2$s', String(Math.ceil(j.data.scheduled * 4 / 60)));
 						res.style.color = '#16a34a';
 					} else {
-						res.textContent = '✗ ' + (j.data && j.data.message ? j.data.message : 'Failed');
+						res.textContent = msgErrorPfx + (j.data && j.data.message ? j.data.message : msgFailed);
 						res.style.color = '#dc2626';
 					}
 				} catch (e) {
-					res.textContent = '✗ ' + e.message;
+					res.textContent = msgErrorPfx + e.message;
 					res.style.color = '#dc2626';
 				} finally {
 					setTimeout(() => { btn.disabled = false; }, 2000);
@@ -214,12 +228,12 @@ class Qtale_TTS_Post_Meta {
 
 	public static function save_metabox( $post_id ) {
 		if ( ! isset( $_POST['qtale_tts_post_meta_nonce'] )
-			|| ! wp_verify_nonce( $_POST['qtale_tts_post_meta_nonce'], 'qtale_tts_post_meta' ) ) {
+			|| ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['qtale_tts_post_meta_nonce'] ) ), 'qtale_tts_post_meta' ) ) {
 			return;
 		}
 		if ( ! current_user_can( 'edit_post', $post_id ) ) return;
 		if ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) return;
-		$val = isset( $_POST['qtale_player_enabled'] ) ? sanitize_key( $_POST['qtale_player_enabled'] ) : 'inherit';
+		$val = isset( $_POST['qtale_player_enabled'] ) ? sanitize_key( wp_unslash( $_POST['qtale_player_enabled'] ) ) : 'inherit';
 		if ( ! in_array( $val, array( 'inherit', 'force', 'skip' ), true ) ) $val = 'inherit';
 		update_post_meta( $post_id, self::META_KEY, $val );
 
@@ -328,7 +342,7 @@ class Qtale_TTS_Post_Meta {
 	 */
 	public static function ajax_generate_post() {
 		check_ajax_referer( 'qtale_tts_generate_post' );
-		$post_id = isset( $_POST['post_id'] ) ? (int) $_POST['post_id'] : 0;
+		$post_id = isset( $_POST['post_id'] ) ? absint( wp_unslash( $_POST['post_id'] ) ) : 0;
 		if ( ! $post_id || ! current_user_can( 'edit_post', $post_id ) ) {
 			wp_send_json_error( array( 'message' => __( 'Forbidden', 'qtale-tts' ) ), 403 );
 		}
@@ -346,14 +360,13 @@ class Qtale_TTS_Post_Meta {
 
 		$design = get_transient( 'qtale_design_' . md5( $design_id ) );
 		if ( ! $design ) {
-			$GLOBALS['qtale_app_base'] = isset( $s['app_base'] ) ? $s['app_base'] : 'https://app.qtale.no';
 			$client = new Qtale_TTS_Client( $s['api_base'], $s['api_key'] );
 			$resp = $client->player_design_by_id( $design_id );
 			if ( is_wp_error( $resp ) || empty( $resp['design'] ) ) {
 				wp_send_json_error( array( 'message' => __( 'Design ikke funnet.', 'qtale-tts' ) ) );
 			}
 			$design = $resp['design'];
-			set_transient( 'qtale_design_' . md5( $design_id ), $design, 30 );   // v2.6.1 BUG-FIX: var HOUR_IN_SECONDS → 1 time stale-cache hvis post-meta cachet før shortcode.php (som bruker 30s). Nå 30s overalt.
+			set_transient( 'qtale_design_' . md5( $design_id ), $design, 30 ); // 30s TTL, must match the shortcode renderer.
 		}
 		$langs = ( ! empty( $design['config']['translate_langs'] ) && is_array( $design['config']['translate_langs'] ) )
 			? $design['config']['translate_langs']
@@ -405,13 +418,13 @@ class Qtale_TTS_Post_Meta {
 		$enabled = self::is_enabled_for_post( $post_id );
 		$meta = get_post_meta( $post_id, self::META_KEY, true );
 		if ( $meta === 'force' ) {
-			echo '<span title="' . esc_attr__( 'Tvunget på (overstyrer global)', 'qtale-tts' ) . '" style="color:#16a34a;font-weight:700;">⚡ ON</span>';
+			echo '<span title="' . esc_attr__( 'Tvunget på (overstyrer global)', 'qtale-tts' ) . '" style="color:#16a34a;font-weight:700;"><span class="dashicons dashicons-yes-alt"></span> ' . esc_html__( 'ON', 'qtale-tts' ) . '</span>';
 		} elseif ( $meta === 'skip' ) {
-			echo '<span title="' . esc_attr__( 'Tvunget av (overstyrer global)', 'qtale-tts' ) . '" style="color:#dc2626;font-weight:700;">⊘ OFF</span>';
+			echo '<span title="' . esc_attr__( 'Tvunget av (overstyrer global)', 'qtale-tts' ) . '" style="color:#dc2626;font-weight:700;"><span class="dashicons dashicons-dismiss"></span> ' . esc_html__( 'OFF', 'qtale-tts' ) . '</span>';
 		} elseif ( $enabled ) {
-			echo '<span title="' . esc_attr__( 'På (følger standard)', 'qtale-tts' ) . '" style="color:#0a7f3a;">●</span>';
+			echo '<span title="' . esc_attr__( 'På (følger standard)', 'qtale-tts' ) . '" style="color:#0a7f3a;"><span class="dashicons dashicons-marker"></span></span>';
 		} else {
-			echo '<span title="' . esc_attr__( 'Av (følger standard)', 'qtale-tts' ) . '" style="color:#94a3b8;">○</span>';
+			echo '<span title="' . esc_attr__( 'Av (følger standard)', 'qtale-tts' ) . '" style="color:#94a3b8;"><span class="dashicons dashicons-marker"></span></span>';
 		}
 	}
 }

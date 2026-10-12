@@ -1,5 +1,25 @@
 # WordPress.org Plugin Submission Checklist
 
+## Status 2026-10-12 (v2.8.0 — klar for ny innsending)
+Juni-innsendingen (v2.6.26, slug `q-tale-tts`) passerte automatisk skanning men ble aldri godkjent av review-teamet.
+Egen gjennomgang mot review-reglene fant tre stoppere, alle fikset i 2.8.0:
+- [x] B1 Spiller-JS lastet fra qtale.no (forbudt) → nå pakket i `assets/js/` + flagg i `assets/flags/` (kjør `scripts/sync_wp_plugin_assets.sh` før hver release)
+- [x] B2 Åpent REST-endepunkt kunne lese opp upubliserte/passordbeskyttede innlegg → `is_post_publicly_viewable` + design-binding
+- [x] B3 `auto_generate` ikke respektert + External services-seksjon stemte ikke → fikset + readme skrevet om
+- [x] API-nøkkel i kildekoden på innstillingssiden / creds fra nettleser → admin-ajax server-side (`qtale_tts_cs_*`, nonce `qtale_tts_cloud_storage`)
+- [x] Backfill-feature (død kode) fjernet, `qtt_` → `qtale_tts_`, uninstall komplett, emoji → dashicons
+- [x] readme: engelsk, Tested up to 7.1, Stable tag 2.8.0, changelog kortet ned (historikk i CHANGELOG-history.md)
+- [x] Plugin Check 2.1.0 (WP 7.1.3, lokal install) — 0 feil, 0 advarsler (`--include-experimental --include-low-severity-*`)
+- [x] Standard stemme tom → serveren velger etter pakke (Azure Finn feilet på gratis/Nanna)
+- [ ] `Contributors:` må være wp.org-brukernavnet som eier innsendingen (readme sier `nlillegr` — bekreft)
+- [ ] Finn review-e-posten fra plugins@wordpress.org (juni) og svar på den tråden, ikke ny innsending, hvis saken fortsatt er åpen
+- [ ] Screenshots + banner/icon i SVN `/assets/` etter godkjenning
+
+Build: `zip` som i `.github/workflows/build-zip.yml` (tag `v2.8.0` → GitHub Release), eller kopi i `/home/qtale.no/claude-md/qtale-tts-2.8.0.zip`.
+
+---
+
+
 ## Status
 - [x] Plugin meets WP.org slug rules: `qtale-tts` (lowercase, alphanumeric, hyphens only)
 - [x] Stable tag in readme.txt matches `Version:` header (currently 2.6.25)

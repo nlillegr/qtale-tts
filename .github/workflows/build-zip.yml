@@ -31,7 +31,7 @@ jobs:
           cp -r . /tmp/build/qtale-tts
           cd /tmp/build/qtale-tts
           # Strip development-only files (not for end users)
-          rm -rf .git .github .gitignore LICENSE README.md WP-ORG-SUBMISSION.md tests/ .phpunit*
+          rm -rf .git .github .gitignore README.md WP-ORG-SUBMISSION.md CHANGELOG-history.md tests/ .phpunit*
           find . -name "*.bak*" -delete
           find . -name "*.swp" -delete
           find . -name ".DS_Store" -delete

@@ -17,7 +17,6 @@ class Qtale_TTS {
 	const SCRIPT_HANDLE      = 'qtale-player';
 
 	public static function boot() {
-		load_plugin_textdomain( 'qtale-tts', false, dirname( plugin_basename( QTALE_TTS_FILE ) ) . '/languages' );
 		Qtale_TTS_Settings::register();
 		Qtale_TTS_Shortcode::register();
 		Qtale_TTS_Post_Meta::register();
@@ -138,7 +137,7 @@ class Qtale_TTS {
 			'cdn_base'          => 'https://qtale.no',
 			// v2.7.1: Azure Finn som default (var tom). Tom verdi tvang serveren til å
 			// gjette, og norske kunder er den store majoriteten.
-			'default_voice'     => 'nb-NO-FinnNeural',
+			'default_voice'     => '', // tom = kontoens standardstemme (serveren velger etter pakke)
 			'default_design'    => 'odin',
 			'default_design_public_id' => '',  // tom = bruk legacy [qtale design=odin]-flow
 			'default_theme'     => 'auto',
@@ -305,7 +304,7 @@ class Qtale_TTS {
 
 	/**
 	 * Player designs allowed per tier. Mirror of the server-side TIER_DESIGNS map
-	 * in /opt/qtale/api/app.py — keep in sync. We still fetch the authoritative
+	 * on the Q-Tale API server — keep in sync. We still fetch the authoritative
 	 * list from /api/v1/me when the user clicks "Test nøkkel", so this is just a
 	 * fallback when the plugin is offline or pre-validation.
 	 */

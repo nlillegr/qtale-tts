@@ -19,8 +19,9 @@ class Qtale_TTS_Auto {
 		// whether to actually inject. This allows 'force' override even when
 		// global auto_generate is off.
 		add_filter( 'the_content', array( __CLASS__, 'maybe_inject' ), 20 );
-		// Publish-hook always on so newly-published posts can pre-generate even if
-		// auto-inject is off (so per-post 'force' on save has audio ready)
+		// Publish-hook: pre-generates audio for newly published posts. on_transition()
+		// bails unless the site owner has enabled auto_generate, so nothing is sent to
+		// the remote API without an explicit opt-in.
 		add_action( 'transition_post_status', array( __CLASS__, 'on_transition' ), 10, 3 );
 	}
 
@@ -29,6 +30,10 @@ class Qtale_TTS_Auto {
 			return;
 		}
 		$s = Qtale_TTS::settings();
+		// Opt-in only: never contact the remote API at publish time unless auto-generation is on.
+		if ( empty( $s['auto_generate'] ) ) {
+			return;
+		}
 		if ( ! in_array( $post->post_type, (array) $s['post_types'], true ) ) {
 			return;
 		}
@@ -46,7 +51,7 @@ class Qtale_TTS_Auto {
 		// silently never fires and pre-gen stops. We now submit every voice combo inline as
 		// non-blocking jobs: the editor waits only for the quick submit round-trips, while the
 		// worker renders in the background (incl. slow Kokoro) so the first visitor gets cached
-		// audio instead of "Genererer …". The qtale_tts_gen cron handler stays registered; if it
+		// audio instead of a "generating" placeholder. The qtale_tts_gen cron handler stays registered; if it
 		// still fires, generate_voice's in-flight guard + server-side dedup make it a no-op.
 		self::run_pregen( (int) $post->ID, true );
 	}
@@ -107,11 +112,16 @@ class Qtale_TTS_Auto {
 				);
 				return $s['placement'] === 'above' ? $wrapped . $content : $content . $wrapped;
 			}
-			// Ugyldig kombinasjon → HTML-kommentar i kilde (admin kan se hvorfor) + fallback til single nedenfor.
+			// Invalid combination: leave an HTML comment in the page source (so the admin can see why)
+			// and fall back to the single player below.
 			$reason = ( $util1 && $util2 )
-				? 'Begge designs mangler play-knapp. Velg ÉN med play-knapp.'
-				: 'Begge designs har play-knapp. Velg ÉN utility-only (play_shape=Ingen).';
-			$content = '<!-- Qtale dual-player ugyldig: ' . esc_html( $reason ) . ' — faller tilbake til single-player. -->' . $content;
+				? __( 'Both designs lack a play button. Pick ONE with a play button.', 'qtale-tts' )
+				: __( 'Both designs have a play button. Pick ONE utility-only design (play_shape=none).', 'qtale-tts' );
+			$content = '<!-- ' . esc_html( sprintf(
+				/* translators: %s: reason the dual-player configuration is invalid */
+				__( 'Qtale dual-player invalid: %s. Falling back to single player.', 'qtale-tts' ),
+				$reason
+			) ) . ' -->' . $content;
 		}
 		// Per-post player: Odin/Tor/Valhalla may override per post; otherwise the
 		// settings default. Studio public_id → [qtale-player id]; standard key → [qtale design].
@@ -215,11 +225,9 @@ class Qtale_TTS_Auto {
 			$design_id = ( $ptype === 'studio' ) ? $pid : '';
 		}
 		if ( $design_id !== '' && class_exists( 'Qtale_TTS_Shortcode' ) ) {
-			@set_time_limit( 0 );
 			// Resolve design config (cached; same transient key render_embed uses).
 			$design = get_transient( 'qtale_design_' . md5( $design_id ) );
 			if ( ! $design ) {
-				$GLOBALS['qtale_app_base'] = isset( $s['app_base'] ) ? $s['app_base'] : 'https://app.qtale.no';
 				$client = new Qtale_TTS_Client( $s['api_base'], $s['api_key'] );
 				$resp   = $client->player_design_by_id( $design_id );
 				if ( ! is_wp_error( $resp ) && ! empty( $resp['design'] ) ) {
@@ -241,8 +249,7 @@ class Qtale_TTS_Auto {
 			$picker = ( isset( $cfg['voice_gender'] ) && $cfg['voice_gender'] === 'picker' );
 			$default_gender = $picker ? 'male' : ( $cfg['voice_gender'] ?? 'female' );
 			$genders = $picker ? array( 'male', 'female' ) : array( $default_gender );
-			// Picker designs warm BOTH genders × all langs → e.g. Finn+Pernille (Azure no) and
-			// george+alice (free Kokoro en). Each combo generates ONCE, then cached.
+			// Picker designs warm BOTH genders × all langs. Each combo generates ONCE, then cached.
 			foreach ( $langs as $lang ) {
 				foreach ( $genders as $gender ) {
 					$is_primary = ( $lang === $source_lang && $gender === $default_gender );

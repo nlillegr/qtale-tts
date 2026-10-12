@@ -23,7 +23,7 @@ class Qtale_TTS_Shortcode {
 
 	/**
 	 * Default voice per lang (used when voice_gender is fixed).
-	 * Engine policy (per customer directive 2026-05-26):
+	 * Engine policy:
 	 *   • Kokoro is the DEFAULT for every language Kokoro has a voice for
 	 *     (en, es, fr, it, pt-br).
 	 *   • Norwegian / Swedish / Danish → ALWAYS Azure premium neural.
@@ -182,6 +182,9 @@ class Qtale_TTS_Shortcode {
 	}
 
 	public static function register_routes() {
+		// Public route: polled by anonymous front-end visitors (pages are usually
+		// full-page cached, so no nonce/cookie is available). Read-only — it only
+		// relays the status of a job id that the plugin itself issued.
 		register_rest_route(
 			'qtale-tts/v1',
 			'/status/(?P<job_id>[A-Za-z0-9._\\-]+)',
@@ -198,6 +201,9 @@ class Qtale_TTS_Shortcode {
 		);
 		// Embed-player polling endpoint — visitor browser polls this to discover
 		// audio URLs as background-cron generates them per language.
+		// Public route: anonymous visitors on cached pages poll it. Read-only, and
+		// the handler binds every request to a published, non-password post and to
+		// the design that post actually renders (see rest_embed_poll).
 		register_rest_route(
 			'qtale-tts/v1',
 			'/embed-poll/(?P<design_id>[A-Za-z0-9._\\-]+)/(?P<post_id>\d+)',
@@ -205,10 +211,30 @@ class Qtale_TTS_Shortcode {
 				'methods'             => 'GET',
 				'permission_callback' => '__return_true',
 				'callback'            => array( __CLASS__, 'rest_embed_poll' ),
+				'args'                => array(
+					'design_id' => array(
+						'sanitize_callback' => 'sanitize_text_field',
+					),
+					'post_id'   => array(
+						'validate_callback' => 'is_numeric',
+						'sanitize_callback' => 'absint',
+					),
+					'lang'      => array(
+						'sanitize_callback' => 'sanitize_key',
+					),
+					'gender'    => array(
+						'sanitize_callback' => 'sanitize_key',
+					),
+					'source'    => array(
+						'sanitize_callback' => 'sanitize_key',
+					),
+				),
 			)
 		);
 		// v2.5 — Translation modal text endpoint. Returnerer oversatt artikkel-tekst.
 		// Proxy til qtale.no /api/v1/translate (Opus-MT cache = gratis ved cache-hit).
+		// Public route: opened by anonymous readers from cached pages. Read-only and
+		// limited to published, non-password posts.
 		register_rest_route(
 			'qtale-tts/v1',
 			'/translation/(?P<post_id>\d+)/(?P<lang>[a-z]{2,5})',
@@ -216,9 +242,20 @@ class Qtale_TTS_Shortcode {
 				'methods'             => 'GET',
 				'permission_callback' => '__return_true',
 				'callback'            => array( __CLASS__, 'rest_translation' ),
+				'args'                => array(
+					'post_id' => array(
+						'validate_callback' => 'is_numeric',
+						'sanitize_callback' => 'absint',
+					),
+					'lang'    => array(
+						'sanitize_callback' => 'sanitize_key',
+					),
+				),
 			)
 		);
 		// v2.5 Fase 4 — Translation-PDF endpoint. Bygger merkevaret PDF av oversatt artikkel.
+		// Public route: same audience and restrictions as /translation (anonymous
+		// readers, read-only, published non-password posts only).
 		register_rest_route(
 			'qtale-tts/v1',
 			'/translation-pdf/(?P<post_id>\d+)/(?P<lang>[a-z]{2,5})',
@@ -226,8 +263,52 @@ class Qtale_TTS_Shortcode {
 				'methods'             => 'GET',
 				'permission_callback' => '__return_true',
 				'callback'            => array( __CLASS__, 'rest_translation_pdf' ),
+				'args'                => array(
+					'post_id' => array(
+						'validate_callback' => 'is_numeric',
+						'sanitize_callback' => 'absint',
+					),
+					'lang'    => array(
+						'sanitize_callback' => 'sanitize_key',
+					),
+				),
 			)
 		);
+	}
+
+	/**
+	 * Design ids a given post may legitimately poll for: the per-post/site-default
+	 * Studio design, the Dual-Player slots (when that feature is configured) and any
+	 * [qtale-player id="…"] placed manually in the post content.
+	 *
+	 * @return string[]
+	 */
+	private static function allowed_design_ids_for_post( $post ) {
+		$s   = Qtale_TTS::settings();
+		$ids = array();
+		if ( class_exists( 'Qtale_TTS_Post_Meta' ) && method_exists( 'Qtale_TTS_Post_Meta', 'player_for_post' ) ) {
+			list( $ptype, $pid ) = Qtale_TTS_Post_Meta::player_for_post( $post->ID );
+			if ( 'studio' === $ptype && '' !== (string) $pid ) {
+				$ids[] = (string) $pid;
+			}
+		}
+		if ( ! empty( $s['default_design_public_id'] ) ) {
+			$ids[] = (string) $s['default_design_public_id'];
+		}
+		if ( ! empty( $s['dual_player_addon'] ) && ! empty( $s['dual_enabled'] ) ) {
+			foreach ( array( 'dual_slot1_id', 'dual_slot2_id' ) as $slot ) {
+				if ( ! empty( $s[ $slot ] ) ) {
+					$ids[] = (string) $s[ $slot ];
+				}
+			}
+		}
+		$content = (string) $post->post_content;
+		if ( false !== strpos( $content, '[' . self::TAG_EMBED ) && preg_match_all( '/\[' . preg_quote( self::TAG_EMBED, '/' ) . '\s[^\]]*\bid=["\']?([A-Za-z0-9._-]+)/', $content, $m ) ) {
+			foreach ( $m[1] as $found ) {
+				$ids[] = $found;
+			}
+		}
+		return array_values( array_unique( array_filter( $ids ) ) );
 	}
 
 	/**
@@ -238,8 +319,13 @@ class Qtale_TTS_Shortcode {
 		$design_id = sanitize_text_field( $request['design_id'] );
 		$post_id   = (int) $request['post_id'];
 		$post = $post_id ? get_post( $post_id ) : null;
-		if ( ! $post ) {
-			return new WP_REST_Response( array( 'audio_urls' => array() ), 200 );
+		if ( ! $post || ! is_post_publicly_viewable( $post ) || post_password_required( $post ) ) {
+			return new WP_Error( 'qtale_not_public', 'Not available', array( 'status' => 404 ) );
+		}
+		// Only serve designs this post actually renders (per-post/site default, dual slots
+		// or a manual shortcode) — never an arbitrary design id from the query string.
+		if ( ! in_array( $design_id, self::allowed_design_ids_for_post( $post ), true ) ) {
+			return new WP_Error( 'qtale_not_public', 'Not available', array( 'status' => 404 ) );
 		}
 		// SHARED text extraction (canonical, matches render_embed + cron)
 		$text = Qtale_TTS::extract_post_text( $post );
@@ -254,7 +340,6 @@ class Qtale_TTS_Shortcode {
 		if ( ! $design && ! empty( $s['api_key'] ) ) {
 			// render's transient TTL is only 30s — re-fetch from API so the poll still knows
 			// the design's languages after that cache has expired (else $langs → ['no'] again).
-			$GLOBALS['qtale_app_base'] = isset( $s['app_base'] ) ? $s['app_base'] : 'https://app.qtale.no';
 			$dclient = new Qtale_TTS_Client( $s['api_base'], $s['api_key'] );
 			$dresp   = $dclient->player_design_by_id( $design_id );
 			if ( ! is_wp_error( $dresp ) && ! empty( $dresp['design'] ) ) {
@@ -266,7 +351,7 @@ class Qtale_TTS_Shortcode {
 			? $design['config']['translate_langs']
 			: array( 'no' );
 		// Source-lang from request param ('source' from player, fallback 'source_lang') or default
-		$source_lang = sanitize_text_field( $request->get_param( 'source' ) ?: ( $request->get_param( 'source_lang' ) ?: '' ) );
+		$source_lang = sanitize_key( $request->get_param( 'source' ) ?: ( $request->get_param( 'source_lang' ) ?: '' ) );
 		if ( ! $source_lang ) $source_lang = Qtale_TTS::resolve_source_language();
 		if ( ! in_array( $source_lang, $langs, true ) ) array_unshift( $langs, $source_lang );
 
@@ -278,8 +363,16 @@ class Qtale_TTS_Shortcode {
 		// for right now (idempotent — generate_voice returns early if cached or a recent
 		// job is in flight). Only the primary combo is generated eagerly at render/publish;
 		// every other language/voice arrives here on demand → ~4x less newsroom load.
-		$req_lang   = sanitize_text_field( $request->get_param( 'lang' ) ?: '' );
-		$req_gender = sanitize_text_field( $request->get_param( 'gender' ) ?: '' );
+		// Whitelist: lang must be one of the design's languages (else source lang),
+		// gender must be male/female/''.
+		$req_lang   = sanitize_key( $request->get_param( 'lang' ) ?: '' );
+		$req_gender = sanitize_key( $request->get_param( 'gender' ) ?: '' );
+		if ( $req_lang !== '' && ! in_array( $req_lang, $langs, true ) ) {
+			$req_lang = $source_lang;
+		}
+		if ( ! in_array( $req_gender, array( 'male', 'female', '' ), true ) ) {
+			$req_gender = '';
+		}
 		if ( $client && $req_lang && in_array( $req_gender, array( 'male', 'female' ), true ) ) {
 			self::generate_voice( $design_id, $post_id, $text, $source_lang, $req_lang, $req_gender, false );
 		}
@@ -299,7 +392,10 @@ class Qtale_TTS_Shortcode {
 				if ( is_array( $c ) && ! empty( $c['audio_url'] ) ) {
 					$url_found = $c['audio_url'];
 				}
-				if ( ! $url_found && $client ) {
+				// Negative cache: a combo known to have no audio is not re-looked-up
+				// remotely for 30 s, so rapid polling does not hammer the API.
+				$neg_key = 'qtale_tts_pollneg_' . md5( $key );
+				if ( ! $url_found && $client && false === get_transient( $neg_key ) ) {
 					$voice = self::pick_voice( $lang, $gender );
 					if ( $voice ) {
 						// Translate if non-source lang
@@ -314,6 +410,8 @@ class Qtale_TTS_Shortcode {
 						if ( ! is_wp_error( $found ) && ! empty( $found['found'] ) && ! empty( $found['audio_url'] ) ) {
 							set_transient( $key, array( 'audio_url' => $found['audio_url'] ), $ttl );
 							$url_found = $found['audio_url'];
+						} else {
+							set_transient( $neg_key, 1, 30 );
 						}
 					}
 				}
@@ -358,7 +456,7 @@ class Qtale_TTS_Shortcode {
 			return new WP_Error( 'qtale_bad_request', __( 'Manglende post_id eller lang.', 'qtale-tts' ), array( 'status' => 400 ) );
 		}
 		$post = get_post( $post_id );
-		if ( ! $post || $post->post_status !== 'publish' ) {
+		if ( ! $post || $post->post_status !== 'publish' || post_password_required( $post ) ) {
 			return new WP_Error( 'qtale_not_found', __( 'Innlegg ikke funnet eller ikke publisert.', 'qtale-tts' ), array( 'status' => 404 ) );
 		}
 		$s = Qtale_TTS::settings();
@@ -384,7 +482,7 @@ class Qtale_TTS_Shortcode {
 		// eller tittel-tomt: ingen API-rundtur.
 		$meta_title_translated = $meta_title;
 		if ( $lang !== $src_lang && $meta_title !== '' ) {
-			$title_cache_key = 'qtt_title_' . $post_id . '_' . $lang;
+			$title_cache_key = 'qtale_tts_title_' . $post_id . '_' . $lang;
 			$cached_title    = get_transient( $title_cache_key );
 			if ( $cached_title !== false ) {
 				$meta_title_translated = (string) $cached_title;
@@ -448,10 +546,10 @@ class Qtale_TTS_Shortcode {
 			return $resp;
 		}
 
-		// Plugin-side transient cache (1 dag) — egen prefix `qtt_txhtml_` så HTML-mode
+		// Plugin-side transient cache (1 dag) — egen prefix `qtale_tts_txhtml_` så HTML-mode
 		// ikke kolliderer med eldre plain-text cache fra v2.6.6 og tidligere.
 		$content_hash = md5( $text );
-		$cache_key    = 'qtt_txhtml_' . $post_id . '_' . $lang . '_' . substr( $content_hash, 0, 8 );
+		$cache_key    = 'qtale_tts_txhtml_' . $post_id . '_' . $lang . '_' . substr( $content_hash, 0, 8 );
 		$cached_val   = get_transient( $cache_key );
 		if ( $cached_val !== false ) {
 			$resp = new WP_REST_Response( array_merge( $credit_meta, array(
@@ -501,7 +599,7 @@ class Qtale_TTS_Shortcode {
 			return new WP_Error( 'qtale_addon_required', __( 'Translation Modal-addon kreves for PDF-eksport av oversatt tekst.', 'qtale-tts' ), array( 'status' => 403 ) );
 		}
 		$post = get_post( $post_id );
-		if ( ! $post || $post->post_status !== 'publish' ) {
+		if ( ! $post || $post->post_status !== 'publish' || post_password_required( $post ) ) {
 			return new WP_Error( 'qtale_not_found', __( 'Innlegg ikke funnet eller ikke publisert.', 'qtale-tts' ), array( 'status' => 404 ) );
 		}
 		$src_lang = ! empty( $s['source_language'] ) ? $s['source_language'] : 'no';
@@ -535,7 +633,7 @@ class Qtale_TTS_Shortcode {
 		$translated = $html;
 		if ( $lang !== $src_lang ) {
 			$content_hash = md5( $html );
-			$cache_key    = 'qtt_txhtml_' . $post_id . '_' . $lang . '_' . substr( $content_hash, 0, 8 );
+			$cache_key    = 'qtale_tts_txhtml_' . $post_id . '_' . $lang . '_' . substr( $content_hash, 0, 8 );
 			$cached_val   = get_transient( $cache_key );
 			if ( $cached_val !== false ) {
 				$translated = (string) $cached_val;
@@ -574,7 +672,7 @@ class Qtale_TTS_Shortcode {
 		$post_title  = (string) get_the_title( $post );
 		$pdf_title   = $post_title;
 		if ( $lang !== $src_lang && $post_title !== '' ) {
-			$title_cache_key = 'qtt_title_' . $post_id . '_' . $lang;
+			$title_cache_key = 'qtale_tts_title_' . $post_id . '_' . $lang;
 			$cached_title    = get_transient( $title_cache_key );
 			if ( $cached_title !== false ) {
 				$pdf_title = (string) $cached_title;
@@ -609,6 +707,7 @@ class Qtale_TTS_Shortcode {
 		$code = wp_remote_retrieve_response_code( $resp );
 		if ( $code < 200 || $code >= 300 ) {
 			return new WP_Error( 'qtale_pdf_upstream',
+				/* translators: %d: HTTP status code returned by the PDF service */
 				sprintf( __( 'PDF-tjenesten svarte %d', 'qtale-tts' ), $code ),
 				array( 'status' => 502 ) );
 		}
@@ -635,7 +734,7 @@ class Qtale_TTS_Shortcode {
 		if ( $tier !== '' ) {
 			return $tier;
 		}
-		$cached = get_transient( 'qtt_qtext_tier_val' );
+		$cached = get_transient( 'qtale_tts_qtext_tier_val' );
 		if ( $cached !== false ) {
 			return (string) $cached; // cachet faktisk verdi (kan være '' ved kjent-tom)
 		}
@@ -654,11 +753,37 @@ class Qtale_TTS_Shortcode {
 				wp_cache_delete( Qtale_TTS::OPTION_KEY, 'options' );
 				update_option( Qtale_TTS::OPTION_KEY, $opt );
 			}
-			set_transient( 'qtt_qtext_tier_val', $tier, 6 * HOUR_IN_SECONDS );
+			set_transient( 'qtale_tts_qtext_tier_val', $tier, 6 * HOUR_IN_SECONDS );
 			return $tier;
 		}
 		// /me feilet eller ingen tier → kort cache (20 min) så vi retry-er snart, ikke 6t.
-		set_transient( 'qtt_qtext_tier_val', '', 20 * MINUTE_IN_SECONDS );
+		set_transient( 'qtale_tts_qtext_tier_val', '', 20 * MINUTE_IN_SECONDS );
+		return '';
+	}
+
+	/**
+	 * TTS package tier (free/nanna/thor/valhalla/odin) from /api/v1/me `tier`.
+	 * Cached 6 h on success, 20 min on failure so one API hiccup is retried soon.
+	 * 'free' means the player must show the Q-Tale credit.
+	 */
+	public static function current_tts_tier( $settings, $client = null ) {
+		$cached = get_transient( 'qtale_tts_tier_val' );
+		if ( $cached !== false ) {
+			return (string) $cached;
+		}
+		if ( empty( $settings['api_base'] ) || empty( $settings['api_key'] ) ) {
+			return '';
+		}
+		if ( ! $client ) {
+			$client = new Qtale_TTS_Client( $settings['api_base'], $settings['api_key'] );
+		}
+		$me = $client->me();
+		if ( ! is_wp_error( $me ) && ! empty( $me['tier'] ) ) {
+			$tier = sanitize_key( (string) $me['tier'] );
+			set_transient( 'qtale_tts_tier_val', $tier, 6 * HOUR_IN_SECONDS );
+			return $tier;
+		}
+		set_transient( 'qtale_tts_tier_val', '', 20 * MINUTE_IN_SECONDS );
 		return '';
 	}
 
@@ -705,7 +830,6 @@ class Qtale_TTS_Shortcode {
 		$design_cache_key = 'qtale_design_' . md5( $design_id );
 		$design = get_transient( $design_cache_key );
 		if ( ! $design ) {
-			$GLOBALS['qtale_app_base'] = isset( $settings['app_base'] ) ? $settings['app_base'] : 'https://app.qtale.no';
 			$client = new Qtale_TTS_Client( $settings['api_base'], $settings['api_key'] );
 			$resp   = $client->player_design_by_id( $design_id );
 			if ( is_wp_error( $resp ) || empty( $resp['design'] ) ) {
@@ -778,6 +902,9 @@ class Qtale_TTS_Shortcode {
 		// v2.6.18 — emit Q-Text tier inn i embed-config så modalen kan vise tier-badge
 		// UMIDDELBART ved åpning (ikke bare etter body-load via REST-meta). Self-heal hvis tom.
 		$cfg['qtext_tier'] = self::current_qtext_tier( $settings, $client );
+		// Free tier → player renders the Q-Tale credit.
+		$cfg['tts_tier'] = self::current_tts_tier( $settings, $client );
+		$cfg['credit']   = ( 'free' === $cfg['tts_tier'] );
 
 		// Build container with data-config + data-audio-XX attrs + data-poll-url
 		$container_id = 'qte-' . wp_generate_uuid4();
@@ -889,11 +1016,20 @@ class Qtale_TTS_Shortcode {
 		}
 	}
 
+	/** Shared JS config for the bundled players (flag icons + API host). */
+	private static function embed_assets_config() {
+		return array(
+			'flags'    => plugins_url( 'assets/flags/', QTALE_TTS_FILE ),
+			'api_base' => 'https://qtale.no',
+		);
+	}
+
 	private static function enqueue_embed_script( $settings ) {
 		$handle = 'qtale-embed-player';
 		if ( wp_script_is( $handle, 'enqueued' ) ) return;
-		$src = untrailingslashit( $settings['cdn_base'] ) . '/static/qtale-embed-player.js?v=20260617';
+		$src = plugins_url( 'assets/js/qtale-embed-player.js', QTALE_TTS_FILE );
 		wp_enqueue_script( $handle, $src, array(), QTALE_TTS_VERSION, true );
+		wp_localize_script( $handle, 'QTALE_EMBED_ASSETS', self::embed_assets_config() );
 	}
 
 	public static function rest_status( $request ) {
@@ -1057,7 +1193,7 @@ class Qtale_TTS_Shortcode {
 		if ( wp_script_is( Qtale_TTS::SCRIPT_HANDLE, 'enqueued' ) ) {
 			return;
 		}
-		$src = untrailingslashit( $settings['cdn_base'] ) . '/static/qtale-player.js';
+		$src = plugins_url( 'assets/js/qtale-player.js', QTALE_TTS_FILE );
 		wp_enqueue_script(
 			Qtale_TTS::SCRIPT_HANDLE,
 			$src,
@@ -1065,6 +1201,7 @@ class Qtale_TTS_Shortcode {
 			QTALE_TTS_VERSION,
 			true
 		);
+		wp_localize_script( Qtale_TTS::SCRIPT_HANDLE, 'QTALE_EMBED_ASSETS', self::embed_assets_config() );
 	}
 
 	private static function pending_poll_script( $id ) {
