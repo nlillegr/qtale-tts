@@ -11,8 +11,9 @@ Egen gjennomgang mot review-reglene fant tre stoppere, alle fikset i 2.8.0:
 - [x] readme: engelsk, Tested up to 7.1, Stable tag 2.8.0, changelog kortet ned (historikk i CHANGELOG-history.md)
 - [x] Plugin Check 2.1.0 (WP 7.1.3, lokal install) — 0 feil, 0 advarsler (`--include-experimental --include-low-severity-*`)
 - [x] Standard stemme tom → serveren velger etter pakke (Azure Finn feilet på gratis/Nanna)
-- [ ] `Contributors:` må være wp.org-brukernavnet som eier innsendingen (readme sier `nlillegr` — bekreft)
-- [ ] Finn review-e-posten fra plugins@wordpress.org (juni) og svar på den tråden, ikke ny innsending, hvis saken fortsatt er åpen
+- [x] `Contributors:` = `nlillegr` (bekreftet = kontoen som eier innsendingen)
+- [x] Juni-saken var fortsatt åpen («Being Reviewed — waiting on action from you», review-mail 09.06 kom aldri fram). 2.8.0 lastet opp 2026-10-12 via «Upload updated plugin» på /plugins/developers/add/ med kommentar (fiksliste + be om punktene på nytt)
+- [ ] Vent på svar fra plugins@wordpress.org (sjekk spam). Status kan leses innlogget på https://wordpress.org/plugins/developers/add/
 - [ ] Screenshots + banner/icon i SVN `/assets/` etter godkjenning
 
 Build: `zip` som i `.github/workflows/build-zip.yml` (tag `v2.8.0` → GitHub Release), eller kopi i `/home/qtale.no/claude-md/qtale-tts-2.8.0.zip`.
