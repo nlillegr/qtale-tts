@@ -39,10 +39,15 @@
   // (plugin ≥ 2.7.4) eller ved oppslag mot /api/public/credit/<slug> utledet fra lyd-URL-en
   // (/audio/<slug>/…), så eldre plugin-installasjoner på gratisnivået også viser lenken.
   // Når skriptet er pakket i WordPress-pluginen setter wp_localize_script QTALE_EMBED_ASSETS
-  // (flags = lokal flaggmappe, api_base = qtale.no). Ellers (servert fra qtale.no) brukes CDN.
+  // (flags = lokal flaggmappe, api_base = qtale.no). Flaggene ligger alltid ved siden av
+  // skriptet: /static/flags/ på qtale.no, assets/flags/ i pluginen (assets/js → ../flags).
+  // Ingen CDN — alt serveres fra samme sted som skriptet.
   const ASSETS = (global.QTALE_EMBED_ASSETS && typeof global.QTALE_EMBED_ASSETS === 'object') ? global.QTALE_EMBED_ASSETS : {};
   const API_BASE = String(ASSETS.api_base || 'https://qtale.no').replace(/\/+$/, '');
-  const FLAG_BASE = String(ASSETS.flags || 'https://cdn.jsdelivr.net/gh/lipis/flag-icons@7.2.3/flags/').replace(/\/+$/, '') + '/4x3/';
+  const _SELF = (typeof document !== 'undefined' && document.currentScript && document.currentScript.src) ? String(document.currentScript.src) : '';
+  const _SELF_DIR = _SELF ? _SELF.replace(/[?#].*$/, '').replace(/\/[^/]*$/, '') : '';
+  const LOCAL_FLAGS = (_SELF_DIR ? _SELF_DIR.replace(/\/js$/, '') : '/static') + '/flags';
+  const FLAG_BASE = String(ASSETS.flags || LOCAL_FLAGS).replace(/\/+$/, '') + '/4x3/';
   const CREDIT_CACHE = {};
   const CREDIT_HTML = '<a class="qte-credit" href="https://qtale.no/?utm_source=player&utm_medium=credit" target="_blank" rel="noopener">Lest opp av Q-Tale</a>';
 

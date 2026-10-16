@@ -4,7 +4,7 @@ Tags: text-to-speech, tts, accessibility, audio, podcast
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.8.0
+Stable tag: 2.9.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -18,7 +18,8 @@ Built and operated by **Nils Otto Lillegrein** (ActiveWEB AS & qtale.no, Norwegi
 
 **Key features**
 
-* Multiple player designs configured from your Q-Tale dashboard (Norse-mythology themed)
+* 13 built-in player designs plus your own designs from the Q-Tale Player Studio
+* Reader utility bar (print, PDF, font size, share), optional translation modal and Dual Player layout
 * 25+ languages — Norwegian Bokmål, Sámi (via Giellalt/Divvun) and 23 other European languages
 * Per-device player sizing (separate desktop / tablet / mobile dimensions)
 * Server-side audio caching — generated MP3s are cached so identical text is never re-billed
@@ -28,7 +29,9 @@ Built and operated by **Nils Otto Lillegrein** (ActiveWEB AS & qtale.no, Norwegi
 * Logged-in-only mode for membership sites
 * Custom post type support
 
-**A Q-Tale account is required.** This plugin is a WordPress integration for the Q-Tale TTS service operated by ActiveWEB AS. Sign up for a free trial at [qtale.no/priser](https://qtale.no/priser).
+**A Q-Tale account is required.** This plugin is a WordPress integration for the Q-Tale TTS service operated by ActiveWEB AS. Create a free account (no card) at [qtale.no/signup/free](https://qtale.no/signup/free) or pick a paid plan at [qtale.no/priser](https://qtale.no/priser).
+
+**Nothing in the plugin is locked.** Every player design, the per-post player picker, the Dual Player layout, the reader utility bar (print, PDF, font size, share) and the translation modal are available to every site. What differs between Q-Tale plans is the service itself: monthly character quota, which voices and translation engines the account can use, and audio retention.
 
 **Why a paid service?** High-quality text-to-speech with multiple voices runs on compute that costs money per character. The Q-Tale service handles voice infrastructure (Piper, Kokoro, Azure Neural, Giellalt for Sámi), per-customer quota tracking, MP3 caching, and content delivery. This WordPress plugin is GPL and free; it talks to that service over a REST API using your account's API key.
 
@@ -79,7 +82,7 @@ Email **mail@qtale.no** for support, billing questions, or feature requests. Q-T
 == Screenshots ==
 
 1. Plugin settings page — pick player design, default voice, and behaviour.
-2. Player design picker — multiple designs available depending on your subscription tier.
+2. Player design picker — all built-in designs plus your own Studio designs.
 3. Auto-generation and per-post cost-limit settings.
 4. Example embedded player in a published post.
 
@@ -90,11 +93,11 @@ Email **mail@qtale.no** for support, billing questions, or feature requests. Q-T
 * MP3 files are stored on Q-Tale's servers in Norway/EU and served from qtale.no, or offloaded to your own storage backend if you configure one.
 * Your API key and any storage credentials are stored in your WordPress options table and only ever sent server-to-server from your site to the Q-Tale API; they are never printed in page source or sent from the visitor's browser.
 * Players on the free plan show a small "Lest opp av Q-Tale" (Read by Q-Tale) link.
-* You can delete generated files at any time from app.qtale.no. Privacy policy: [qtale.no/personvern](https://qtale.no/personvern) (Norwegian) · [qtale.no/privacy](https://qtale.no/privacy) (English). Terms: [qtale.no/vilkar](https://qtale.no/vilkar).
+* You can delete generated files at any time from app.qtale.no. Privacy policy: [qtale.no/personvern](https://qtale.no/personvern). Terms of service: [qtale.no/betingelser](https://qtale.no/betingelser).
 
 == External services ==
 
-This plugin is a client for the Q-Tale text-to-speech service, operated by ActiveWEB AS (Norway, org. no. 982 259 428). A Q-Tale account (free or paid) is required. [Terms of Service](https://qtale.no/vilkar) · [Privacy Policy](https://qtale.no/personvern)
+This plugin is a client for the Q-Tale text-to-speech service, operated by ActiveWEB AS (Norway, org. no. 982 259 428). A Q-Tale account (free or paid) is required. [Terms of Service](https://qtale.no/betingelser) · [Privacy Policy](https://qtale.no/personvern)
 
 **api.qtale.no — Q-Tale API (server to server)**
 
@@ -117,6 +120,13 @@ This plugin is a client for the Q-Tale text-to-speech service, operated by Activ
 * If you configure FTP, SFTP, Amazon S3, Wasabi, Cloudflare R2 or Backblaze B2 under Settings → Q-Tale TTS → Cloud Storage, Q-Tale's servers upload MP3 files older than the configured age to that backend once a day. This is your storage; the plugin only passes your credentials to Q-Tale.
 
 == Changelog ==
+
+= 2.9.0 =
+* Nothing is gated any more: all 13 player designs, the per-post player picker, Dual Player, the reader utility bar (print/PDF) and the translation modal are available to every site regardless of plan. Plan differences live in the Q-Tale service only (quota, voices, engines).
+* All admin and front-end CSS/JavaScript is registered through the WordPress enqueue API (no inline style/script tags).
+* Flag icons are always loaded from the plugin; the CDN fallback is gone.
+* The job-status REST endpoint only answers for jobs this site submitted.
+* Text domain changed to `q-tale-tts` (the plugin slug).
 
 = 2.8.0 =
 * All player JavaScript, CSS and flag icons are now bundled in the plugin (no third-party CDN requests).
@@ -142,6 +152,9 @@ This plugin is a client for the Q-Tale text-to-speech service, operated by Activ
 Older releases: see CHANGELOG-history.md in the source repository.
 
 == Upgrade Notice ==
+
+= 2.9.0 =
+All features are now available on every plan; the "Aktive addons" card is gone. No settings need to change.
 
 = 2.8.0 =
 Player scripts are now shipped inside the plugin. If you previously changed the "CDN URL" setting it is no longer used for scripts. Re-save your Cloud Storage settings once after updating.

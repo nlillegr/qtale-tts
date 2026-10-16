@@ -37,7 +37,7 @@ class Qtale_TTS_Client {
 	 */
 	public function generate( $text, $voice_id, $params = array() ) {
 		if ( ! $this->configured() ) {
-			return new WP_Error( 'qtale_not_configured', __( 'Q-Tale API-nøkkel mangler.', 'qtale-tts' ) );
+			return new WP_Error( 'qtale_not_configured', __( 'Q-Tale API-nøkkel mangler.', 'q-tale-tts' ) );
 		}
 		$body = array_merge(
 			array( 'text' => $text ),
@@ -59,14 +59,14 @@ class Qtale_TTS_Client {
 	public function generate_submit( $text, $voice_id, $params = array() ) {
 		$gen = $this->generate( $text, $voice_id, $params );
 		if ( is_wp_error( $gen ) ) return $gen;
-		if ( empty( $gen['job_id'] ) ) return new WP_Error( 'qtale_no_job', __( 'Uventet API-svar.', 'qtale-tts' ) );
+		if ( empty( $gen['job_id'] ) ) return new WP_Error( 'qtale_no_job', __( 'Uventet API-svar.', 'q-tale-tts' ) );
 		return $gen['job_id'];
 	}
 
 	/** Bulk counts of customer's jobs since a timestamp (ISO 8601). */
 	public function jobs_summary( $since_iso = '' ) {
 		if ( ! $this->configured() ) {
-			return new WP_Error( 'qtale_not_configured', __( 'Q-Tale API-nøkkel mangler.', 'qtale-tts' ) );
+			return new WP_Error( 'qtale_not_configured', __( 'Q-Tale API-nøkkel mangler.', 'q-tale-tts' ) );
 		}
 		$url = $this->api_base . '/api/v1/jobs-summary';
 		if ( $since_iso ) $url .= '?since=' . rawurlencode( $since_iso );
@@ -80,7 +80,7 @@ class Qtale_TTS_Client {
 	 */
 	public function find_audio( $text, $voice_id ) {
 		if ( ! $this->configured() ) {
-			return new WP_Error( 'qtale_not_configured', __( 'Q-Tale API-nøkkel mangler.', 'qtale-tts' ) );
+			return new WP_Error( 'qtale_not_configured', __( 'Q-Tale API-nøkkel mangler.', 'q-tale-tts' ) );
 		}
 		$resp = wp_remote_post(
 			$this->api_base . '/api/v1/find-audio',
@@ -95,7 +95,7 @@ class Qtale_TTS_Client {
 
 	public function status( $job_id ) {
 		if ( ! $this->configured() ) {
-			return new WP_Error( 'qtale_not_configured', __( 'Q-Tale API-nøkkel mangler.', 'qtale-tts' ) );
+			return new WP_Error( 'qtale_not_configured', __( 'Q-Tale API-nøkkel mangler.', 'q-tale-tts' ) );
 		}
 		$resp = wp_remote_get(
 			$this->api_base . '/api/v1/status/' . rawurlencode( $job_id ),
@@ -108,12 +108,12 @@ class Qtale_TTS_Client {
 	}
 
 	/**
-	 * Fetches /api/v1/me — returns tier, allowed_designs, company info.
+	 * Fetches /api/v1/me — returns plan label, company info.
 	 * Used by the settings page to tier-gate the design picker.
 	 */
 	public function me() {
 		if ( ! $this->configured() ) {
-			return new WP_Error( 'qtale_not_configured', __( 'Q-Tale API-nøkkel mangler.', 'qtale-tts' ) );
+			return new WP_Error( 'qtale_not_configured', __( 'Q-Tale API-nøkkel mangler.', 'q-tale-tts' ) );
 		}
 		$resp = wp_remote_get(
 			$this->api_base . '/api/v1/me',
@@ -131,7 +131,7 @@ class Qtale_TTS_Client {
 	 */
 	public function player_designs() {
 		if ( ! $this->configured() ) {
-			return new WP_Error( 'qtale_not_configured', __( 'Q-Tale API-nøkkel mangler.', 'qtale-tts' ) );
+			return new WP_Error( 'qtale_not_configured', __( 'Q-Tale API-nøkkel mangler.', 'q-tale-tts' ) );
 		}
 		$s = Qtale_TTS::settings();
 		$app_base = ! empty( $s['app_base'] ) ? $s['app_base'] : 'https://app.qtale.no';
@@ -148,7 +148,7 @@ class Qtale_TTS_Client {
 	 */
 	public function translate_text( $text, $source_lang, $target_lang ) {
 		if ( ! $this->configured() ) {
-			return new WP_Error( 'qtale_not_configured', __( 'Q-Tale API-nøkkel mangler.', 'qtale-tts' ) );
+			return new WP_Error( 'qtale_not_configured', __( 'Q-Tale API-nøkkel mangler.', 'q-tale-tts' ) );
 		}
 		if ( $source_lang === $target_lang ) {
 			return array( 'translated' => $text, 'engine' => 'noop' );
@@ -175,7 +175,7 @@ class Qtale_TTS_Client {
 	 */
 	public function translate_html( $html, $source_lang, $target_lang ) {
 		if ( ! $this->configured() ) {
-			return new WP_Error( 'qtale_not_configured', __( 'Q-Tale API-nøkkel mangler.', 'qtale-tts' ) );
+			return new WP_Error( 'qtale_not_configured', __( 'Q-Tale API-nøkkel mangler.', 'q-tale-tts' ) );
 		}
 		if ( $source_lang === $target_lang ) {
 			return array( 'translated' => $html, 'engine' => 'noop' );
@@ -211,7 +211,7 @@ class Qtale_TTS_Client {
 
 	public function voices( $language = '' ) {
 		if ( ! $this->configured() ) {
-			return new WP_Error( 'qtale_not_configured', __( 'Q-Tale API-nøkkel mangler.', 'qtale-tts' ) );
+			return new WP_Error( 'qtale_not_configured', __( 'Q-Tale API-nøkkel mangler.', 'q-tale-tts' ) );
 		}
 		$url = $this->api_base . '/api/v1/voices';
 		if ( $language ) {
@@ -231,7 +231,7 @@ class Qtale_TTS_Client {
 			return $gen;
 		}
 		if ( empty( $gen['job_id'] ) ) {
-			return new WP_Error( 'qtale_no_job', __( 'Uventet API-svar.', 'qtale-tts' ) );
+			return new WP_Error( 'qtale_no_job', __( 'Uventet API-svar.', 'q-tale-tts' ) );
 		}
 		$job_id   = $gen['job_id'];
 		$deadline = microtime( true ) + (float) $timeout_seconds;
@@ -247,12 +247,12 @@ class Qtale_TTS_Client {
 				return $st;
 			}
 			if ( ! empty( $st['status'] ) && $st['status'] === 'failed' ) {
-				return new WP_Error( 'qtale_job_failed', $st['error'] ? $st['error'] : __( 'Generering feilet.', 'qtale-tts' ) );
+				return new WP_Error( 'qtale_job_failed', $st['error'] ? $st['error'] : __( 'Generering feilet.', 'q-tale-tts' ) );
 			}
 			$delay = (int) min( $delay * 1.5, 1500000 );
 		}
 		// Timed out — return job_id so a future request (or async polling) can pick it up.
-		return new WP_Error( 'qtale_timeout', __( 'Generering tar lengre tid enn forventet.', 'qtale-tts' ), array( 'job_id' => $job_id ) );
+		return new WP_Error( 'qtale_timeout', __( 'Generering tar lengre tid enn forventet.', 'q-tale-tts' ), array( 'job_id' => $job_id ) );
 	}
 
 	private function parse( $resp ) {
@@ -265,11 +265,11 @@ class Qtale_TTS_Client {
 		if ( $code >= 400 ) {
 			$msg = is_array( $data ) && ! empty( $data['error'] )
 				? $data['error']
-				: sprintf( /* translators: %d: HTTP status code. */ __( 'API-feil (HTTP %d).', 'qtale-tts' ), $code );
+				: sprintf( /* translators: %d: HTTP status code. */ __( 'API-feil (HTTP %d).', 'q-tale-tts' ), $code );
 			return new WP_Error( 'qtale_http_' . $code, $msg, array( 'http_code' => $code ) );
 		}
 		if ( ! is_array( $data ) ) {
-			return new WP_Error( 'qtale_bad_json', __( 'Ugyldig JSON fra Q-Tale.', 'qtale-tts' ) );
+			return new WP_Error( 'qtale_bad_json', __( 'Ugyldig JSON fra Q-Tale.', 'q-tale-tts' ) );
 		}
 		return $data;
 	}

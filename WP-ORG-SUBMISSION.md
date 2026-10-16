@@ -1,5 +1,22 @@
 # WordPress.org Plugin Submission Checklist
 
+## Status 2026-10-16 (v2.9.0 — svar på review av 15.10)
+Review R q-tale-tts/nlillegr/9Jun26/T2 15Oct26/4.3 (mail 16.10) listet 6 punkter. Alle rettet i 2.9.0:
+- [x] Guideline 5 trialware: ALL lokal gating fjernet (allowed_designs/tier_designs, PICKER_TIERS, dual_player/translation_modal/utility_pack-flagg, «Aktive addons»-kort). Produktforskjeller håndheves nå KUN server-side: portal `_public_design_view()` fjerner `tx_modal_on`/`utilbar_print`/`utilbar_pdf` fra public design-config når eieren mangler Q-Text/Q-Tools.
+- [x] 404-URL: readme peker på /personvern + /betingelser (200). Marketing har også /privacy + /terms som alias.
+- [x] wp_enqueue: alle `<style>`/`<script>` → `wp_register_*( handle, false )` + `wp_add_inline_*` (settings: `qtale-tts-admin`, metabox: `qtale-tts-post-meta`, print-CSS: `qtale-tts-print` media=print, poll-script: inline på `qtale-player`).
+- [x] Remote files: jsdelivr-fallback fjernet i begge spiller-JS; flagg utledes fra `document.currentScript` (plugin: assets/flags, qtale.no: /static/flags — kopiert dit).
+- [x] REST: `/status/{job_id}` svarer kun for jobber siden selv sendte (transient `qtale_tts_job_`/`qtale_tts_jobdone_`), ellers 404.
+- [x] Text domain `q-tale-tts` overalt; hovedfil omdøpt `q-tale-tts.php`; ZIP-mappe `q-tale-tts/` (Plugin Check utleder slug fra mappenavn — må bygges slik!).
+- [x] Bonus-feil funnet i test: `validate_callback => 'is_numeric'` = ArgumentCountError på PHP 8 (alle public ruter unntatt /status ga 500 i 2.8.0). Nå `validate_numeric_arg()`.
+- [x] Plugin Check 2.1.0 (WP 7.1, alle flagg): kun 2 low-severity-advarsler om `apply_filters('the_content')` (bevisst). WP_DEBUG: ingen notiser. Settings-JS, metabox, front-end, REST testet i nettleser.
+- [ ] Last opp `q-tale-tts-2.9.0.zip` i den åpne saken (kommentar: scratchpad `comment.txt`-tekst, kopi i readme-changelog) + Nils svarer på review-mailen (utkast `/home/qtale.no/claude-md/wporg_svar_review_2026-10-16.md`).
+- [ ] Etter godkjenning: SVN trunk + `/assets/` (banner/icon/screenshots). iNyheter: wp.org-versjonen er ny basename (`q-tale-tts/q-tale-tts.php`) → installer den, deaktiver gammel `qtale-tts` (samme options-nøkkel, innstillinger følger med).
+
+Build: `zip` som i `.github/workflows/build-zip.yml` (tag `v2.9.0` → GitHub Release), eller kopi i `/home/qtale.no/claude-md/q-tale-tts-2.9.0.zip`.
+
+---
+
 ## Status 2026-10-12 (v2.8.0 — klar for ny innsending)
 Juni-innsendingen (v2.6.26, slug `q-tale-tts`) passerte automatisk skanning men ble aldri godkjent av review-teamet.
 Egen gjennomgang mot review-reglene fant tre stoppere, alle fikset i 2.8.0:

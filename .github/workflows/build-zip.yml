@@ -16,20 +16,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Extract version from qtale-tts.php
+      - name: Extract version from q-tale-tts.php
         id: ver
         run: |
-          VER=$(grep -oP "Version:\s*\K[0-9.]+" qtale-tts.php)
+          VER=$(grep -oP "Version:\s*\K[0-9.]+" q-tale-tts.php)
           echo "version=$VER" >> $GITHUB_OUTPUT
           echo "Detected version: $VER"
 
       - name: Build ZIP
         run: |
           # WordPress.org requires the plugin folder inside the ZIP to be named
-          # exactly the plugin slug (qtale-tts), NOT "qtale-tts-clean" or any other name.
+          # exactly the plugin slug (q-tale-tts), NOT "qtale-tts-clean" or any other name.
           mkdir -p /tmp/build
-          cp -r . /tmp/build/qtale-tts
-          cd /tmp/build/qtale-tts
+          cp -r . /tmp/build/q-tale-tts
+          cd /tmp/build/q-tale-tts
           # Strip development-only files (not for end users)
           rm -rf .git .github .gitignore README.md WP-ORG-SUBMISSION.md CHANGELOG-history.md tests/ .phpunit*
           find . -name "*.bak*" -delete
@@ -37,18 +37,18 @@ jobs:
           find . -name ".DS_Store" -delete
           find . -name "Thumbs.db" -delete
           cd /tmp/build
-          zip -r qtale-tts-${{ steps.ver.outputs.version }}.zip qtale-tts/
-          mv qtale-tts-${{ steps.ver.outputs.version }}.zip $GITHUB_WORKSPACE/
+          zip -r q-tale-tts-${{ steps.ver.outputs.version }}.zip q-tale-tts/
+          mv q-tale-tts-${{ steps.ver.outputs.version }}.zip $GITHUB_WORKSPACE/
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: qtale-tts-${{ steps.ver.outputs.version }}
-          path: qtale-tts-${{ steps.ver.outputs.version }}.zip
+          name: q-tale-tts-${{ steps.ver.outputs.version }}
+          path: q-tale-tts-${{ steps.ver.outputs.version }}.zip
 
       - name: Create release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: qtale-tts-${{ steps.ver.outputs.version }}.zip
+          files: q-tale-tts-${{ steps.ver.outputs.version }}.zip
           generate_release_notes: true

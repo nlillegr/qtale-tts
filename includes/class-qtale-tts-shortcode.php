@@ -216,7 +216,7 @@ class Qtale_TTS_Shortcode {
 						'sanitize_callback' => 'sanitize_text_field',
 					),
 					'post_id'   => array(
-						'validate_callback' => 'is_numeric',
+						'validate_callback' => array( __CLASS__, 'validate_numeric_arg' ),
 						'sanitize_callback' => 'absint',
 					),
 					'lang'      => array(
@@ -244,7 +244,7 @@ class Qtale_TTS_Shortcode {
 				'callback'            => array( __CLASS__, 'rest_translation' ),
 				'args'                => array(
 					'post_id' => array(
-						'validate_callback' => 'is_numeric',
+						'validate_callback' => array( __CLASS__, 'validate_numeric_arg' ),
 						'sanitize_callback' => 'absint',
 					),
 					'lang'    => array(
@@ -265,7 +265,7 @@ class Qtale_TTS_Shortcode {
 				'callback'            => array( __CLASS__, 'rest_translation_pdf' ),
 				'args'                => array(
 					'post_id' => array(
-						'validate_callback' => 'is_numeric',
+						'validate_callback' => array( __CLASS__, 'validate_numeric_arg' ),
 						'sanitize_callback' => 'absint',
 					),
 					'lang'    => array(
@@ -274,6 +274,14 @@ class Qtale_TTS_Shortcode {
 				),
 			)
 		);
+	}
+
+	/**
+	 * REST arg validator. WordPress calls validate callbacks with (value, request, param);
+	 * passing PHP's own is_numeric() directly is an ArgumentCountError on PHP 8.
+	 */
+	public static function validate_numeric_arg( $value ) {
+		return is_numeric( $value );
 	}
 
 	/**
@@ -295,7 +303,7 @@ class Qtale_TTS_Shortcode {
 		if ( ! empty( $s['default_design_public_id'] ) ) {
 			$ids[] = (string) $s['default_design_public_id'];
 		}
-		if ( ! empty( $s['dual_player_addon'] ) && ! empty( $s['dual_enabled'] ) ) {
+		if ( ! empty( $s['dual_enabled'] ) ) {
 			foreach ( array( 'dual_slot1_id', 'dual_slot2_id' ) as $slot ) {
 				if ( ! empty( $s[ $slot ] ) ) {
 					$ids[] = (string) $s[ $slot ];
@@ -453,11 +461,11 @@ class Qtale_TTS_Shortcode {
 		$post_id = (int) $request['post_id'];
 		$lang    = sanitize_text_field( $request['lang'] );
 		if ( $post_id <= 0 || $lang === '' ) {
-			return new WP_Error( 'qtale_bad_request', __( 'Manglende post_id eller lang.', 'qtale-tts' ), array( 'status' => 400 ) );
+			return new WP_Error( 'qtale_bad_request', __( 'Manglende post_id eller lang.', 'q-tale-tts' ), array( 'status' => 400 ) );
 		}
 		$post = get_post( $post_id );
 		if ( ! $post || $post->post_status !== 'publish' || post_password_required( $post ) ) {
-			return new WP_Error( 'qtale_not_found', __( 'Innlegg ikke funnet eller ikke publisert.', 'qtale-tts' ), array( 'status' => 404 ) );
+			return new WP_Error( 'qtale_not_found', __( 'Innlegg ikke funnet eller ikke publisert.', 'q-tale-tts' ), array( 'status' => 404 ) );
 		}
 		$s = Qtale_TTS::settings();
 		$src_lang = ! empty( $s['source_language'] ) ? $s['source_language'] : 'no';
@@ -585,22 +593,17 @@ class Qtale_TTS_Shortcode {
 	 *
 	 * Henter oversatt tekst (gjenbruker rest_translation-flyten), bygger HTML-payload
 	 * + POST-er til qtale.no /api/pdf-html. Streamer PDF tilbake til klient.
-	 *
-	 * Addon-gated via translation_modal_addon — uten addon: 403.
 	 */
 	public static function rest_translation_pdf( $request ) {
 		$post_id = (int) $request['post_id'];
 		$lang    = sanitize_text_field( $request['lang'] );
 		if ( $post_id <= 0 || $lang === '' ) {
-			return new WP_Error( 'qtale_bad_request', __( 'Manglende post_id eller lang.', 'qtale-tts' ), array( 'status' => 400 ) );
+			return new WP_Error( 'qtale_bad_request', __( 'Manglende post_id eller lang.', 'q-tale-tts' ), array( 'status' => 400 ) );
 		}
-		$s = Qtale_TTS::settings();
-		if ( empty( $s['translation_modal_addon'] ) ) {
-			return new WP_Error( 'qtale_addon_required', __( 'Translation Modal-addon kreves for PDF-eksport av oversatt tekst.', 'qtale-tts' ), array( 'status' => 403 ) );
-		}
+		$s    = Qtale_TTS::settings();
 		$post = get_post( $post_id );
 		if ( ! $post || $post->post_status !== 'publish' || post_password_required( $post ) ) {
-			return new WP_Error( 'qtale_not_found', __( 'Innlegg ikke funnet eller ikke publisert.', 'qtale-tts' ), array( 'status' => 404 ) );
+			return new WP_Error( 'qtale_not_found', __( 'Innlegg ikke funnet eller ikke publisert.', 'q-tale-tts' ), array( 'status' => 404 ) );
 		}
 		$src_lang = ! empty( $s['source_language'] ) ? $s['source_language'] : 'no';
 
@@ -625,7 +628,7 @@ class Qtale_TTS_Shortcode {
 		$html      = preg_replace( '/\s+/u', ' ', $html );
 		$html      = trim( $html );
 		if ( $html === '' ) {
-			return new WP_Error( 'qtale_empty', __( 'Ingen tekst i innlegget.', 'qtale-tts' ), array( 'status' => 400 ) );
+			return new WP_Error( 'qtale_empty', __( 'Ingen tekst i innlegget.', 'q-tale-tts' ), array( 'status' => 400 ) );
 		}
 		// v2.6.14 hotfix — $client må være tilgjengelig UTENFOR cache-miss-blokken
 		// fordi tittel-translate nedenfor bruker den uansett om body var cached.
@@ -649,7 +652,7 @@ class Qtale_TTS_Shortcode {
 			}
 		}
 		if ( $translated === '' ) {
-			return new WP_Error( 'qtale_translate_failed', __( 'Oversetting feilet.', 'qtale-tts' ), array( 'status' => 502 ) );
+			return new WP_Error( 'qtale_translate_failed', __( 'Oversetting feilet.', 'q-tale-tts' ), array( 'status' => 502 ) );
 		}
 
 		// POST til qtale.no /api/pdf-html
@@ -708,7 +711,7 @@ class Qtale_TTS_Shortcode {
 		if ( $code < 200 || $code >= 300 ) {
 			return new WP_Error( 'qtale_pdf_upstream',
 				/* translators: %d: HTTP status code returned by the PDF service */
-				sprintf( __( 'PDF-tjenesten svarte %d', 'qtale-tts' ), $code ),
+				sprintf( __( 'PDF-tjenesten svarte %d', 'q-tale-tts' ), $code ),
 				array( 'status' => 502 ) );
 		}
 		$body = wp_remote_retrieve_body( $resp );
@@ -811,10 +814,10 @@ class Qtale_TTS_Shortcode {
 
 		$design_id = trim( $atts['id'] );
 		if ( $design_id === '' ) {
-			return self::error_box( __( 'Q-Tale: shortcode mangler id="…" attributt.', 'qtale-tts' ) );
+			return self::error_box( __( 'Q-Tale: shortcode mangler id="…" attributt.', 'q-tale-tts' ) );
 		}
 		if ( $settings['api_key'] === '' ) {
-			return self::error_box( __( 'Q-Tale: API-nøkkel ikke konfigurert. Innstillinger → Q-Tale TTS.', 'qtale-tts' ) );
+			return self::error_box( __( 'Q-Tale: API-nøkkel ikke konfigurert. Innstillinger → Q-Tale TTS.', 'q-tale-tts' ) );
 		}
 
 		// Resolve text — ALWAYS use shared extract from current post for
@@ -823,7 +826,7 @@ class Qtale_TTS_Shortcode {
 		$post = get_post();
 		$text = Qtale_TTS::extract_post_text( $post );
 		if ( $text === '' ) {
-			return self::error_box( __( 'Q-Tale: ingen tekst funnet.', 'qtale-tts' ) );
+			return self::error_box( __( 'Q-Tale: ingen tekst funnet.', 'q-tale-tts' ) );
 		}
 
 		// Fetch the design — cached transient for 1 hour (designs rarely change)
@@ -833,25 +836,15 @@ class Qtale_TTS_Shortcode {
 			$client = new Qtale_TTS_Client( $settings['api_base'], $settings['api_key'] );
 			$resp   = $client->player_design_by_id( $design_id );
 			if ( is_wp_error( $resp ) || empty( $resp['design'] ) ) {
-				return self::error_box( __( 'Q-Tale: kunne ikke finne design — sjekk public_id.', 'qtale-tts' ) );
+				return self::error_box( __( 'Q-Tale: kunne ikke finne design — sjekk public_id.', 'q-tale-tts' ) );
 			}
 			$design = $resp['design'];
 			set_transient( $design_cache_key, $design, 30 );  // very short TTL — quick config changes
 		}
 
+		// The design config comes from the Q-Tale service as-is; the plugin renders
+		// whatever the design enables (translation modal, utility bar, …).
 		$cfg = isset( $design['config'] ) ? $design['config'] : array();
-		// v2.5 — addon-gating: hvis kunde ikke har Translation Modal addon, tvinges tx_modal_on=false
-		// så «Les»-knappen + data-tx-url ikke rendres. Designer kan fortsatt sette flagget
-		// (lagres i public design); kun render-laget gater.
-		if ( empty( $settings['translation_modal_addon'] ) ) {
-			$cfg['tx_modal_on'] = false;
-		}
-		// v2.6 — utility-pack addon-gating: Print og PDF krever Verktøy-pakke. A+ (font) og Del er ALLTID gratis.
-		// Designer kan velge alle 4 i config; render-laget filtrerer Print/PDF bort uten addon.
-		if ( empty( $settings['utility_pack_addon'] ) ) {
-			$cfg['utilbar_print'] = false;
-			$cfg['utilbar_pdf']   = false;
-		}
 		$langs = ( ! empty( $cfg['translate_langs'] ) && is_array( $cfg['translate_langs'] ) )
 			? $cfg['translate_langs']
 			: array( 'no' );
@@ -926,9 +919,8 @@ class Qtale_TTS_Shortcode {
 			$content_sel = '.entry-content, article .entry-content, article, .post-content, main';
 		}
 		$data_attrs .= sprintf( ' data-content-sel="%s"', esc_attr( $content_sel ) );
-		// v2.5 — Translation modal URL (post_id satt; embed bytter ut {lang} per fetch)
-		// Bare emit hvis addon er aktiv OG designet faktisk har tx_modal_on på.
-		if ( ! empty( $settings['translation_modal_addon'] ) && ! empty( $cfg['tx_modal_on'] ) ) {
+		// Translation modal URLs (post_id set; the embed swaps {lang} per fetch) — only when the design has it on.
+		if ( ! empty( $cfg['tx_modal_on'] ) ) {
 			$tx_url     = rest_url( 'qtale-tts/v1/translation/' . $post_id . '/__LANG__' );
 			$tx_pdf_url = rest_url( 'qtale-tts/v1/translation-pdf/' . $post_id . '/__LANG__' );
 			$data_attrs .= sprintf( ' data-tx-url="%s"', esc_url( $tx_url ) );
@@ -946,21 +938,23 @@ class Qtale_TTS_Shortcode {
 			}
 		}
 
-		$print_css = ! empty( $cfg['utilbar'] ) ? self::maybe_print_css() : '';
-		return $print_css . sprintf( '<div id="%s" class="qtale-embed-wrap"%s></div>',
+		if ( ! empty( $cfg['utilbar'] ) ) {
+			self::enqueue_print_css();
+		}
+		return sprintf( '<div id="%s" class="qtale-embed-wrap"%s></div>',
 			esc_attr( $container_id ), $data_attrs );
 	}
 
 	/**
-	 * Print-stylesheet for «printer-vennlig» utskrift (Print-knappen i utility-baren).
-	 * Skjuler nettsted-chrome/annonser/spiller + ren artikkel-typografi. Injiseres ÉN gang per side.
+	 * Print stylesheet for the utility bar's "Print" button: hides site chrome, ads and
+	 * the player and sets clean article typography. Registered once per page as an
+	 * inline-only style handle with media="print".
 	 */
-	private static $print_css_done = false;
-	private static function maybe_print_css() {
-		if ( self::$print_css_done ) {
-			return '';
+	private static function enqueue_print_css() {
+		$handle = 'qtale-tts-print';
+		if ( wp_style_is( $handle, 'enqueued' ) ) {
+			return;
 		}
-		self::$print_css_done = true;
 		$css = '@media print{'
 			. '#wpadminbar,.site-header,#masthead,header#header,.site-footer,#colophon,footer#footer,'
 			. 'nav,.navbar,.main-navigation,[role="navigation"],.menu-toggle,.breadcrumbs,'
@@ -977,7 +971,9 @@ class Qtale_TTS_Shortcode {
 			. 'h1,h2,h3{page-break-after:avoid;}p,li,blockquote{orphans:3;widows:3;}'
 			. '@page{margin:18mm 16mm;}'
 			. '}';
-		return '<style id="qtale-print-css" media="print">' . $css . '</style>';
+		wp_register_style( $handle, false, array(), QTALE_TTS_VERSION, 'print' );
+		wp_enqueue_style( $handle );
+		wp_add_inline_style( $handle, $css );
 	}
 
 	private static function embed_cache_key( $post_id, $design_id, $lang, $text ) {
@@ -1032,30 +1028,44 @@ class Qtale_TTS_Shortcode {
 		wp_localize_script( $handle, 'QTALE_EMBED_ASSETS', self::embed_assets_config() );
 	}
 
+	/**
+	 * Relays the status of ONE job this site submitted itself. The job id must match a
+	 * pending marker written by render() when the job was issued (or the short-lived
+	 * "done" marker kept after completion for late pollers). Any other id — however
+	 * well-formed — is answered 404 and never forwarded to the Q-Tale API.
+	 */
 	public static function rest_status( $request ) {
-		$job_id   = (string) $request['job_id'];
+		$job_id      = (string) $request['job_id'];
+		$pending_key = 'qtale_tts_job_' . md5( $job_id );
+		$done_key    = 'qtale_tts_jobdone_' . md5( $job_id );
+		$done        = get_transient( $done_key );
+		if ( is_array( $done ) && ! empty( $done['audio_url'] ) ) {
+			return new WP_REST_Response( array( 'status' => 'completed', 'audio_url' => $done['audio_url'] ), 200 );
+		}
+		$cache_key = get_transient( $pending_key );
+		if ( ! $cache_key ) {
+			return new WP_Error( 'qtale_unknown_job', 'Not available', array( 'status' => 404 ) );
+		}
 		$settings = Qtale_TTS::settings();
 		$client   = new Qtale_TTS_Client( $settings['api_base'], $settings['api_key'] );
 		$st       = $client->status( $job_id );
 		if ( is_wp_error( $st ) ) {
 			return new WP_REST_Response( array( 'error' => $st->get_error_message() ), 502 );
 		}
-		// If completed, refresh any matching transient that referenced this job.
+		// Completed → store the audio under the shortcode cache key and keep a short
+		// "done" marker so other visitors polling the same job get the answer too.
 		if ( ! empty( $st['status'] ) && $st['status'] === 'completed' && ! empty( $st['audio_url'] ) ) {
-			$pending_key = 'qtale_tts_job_' . md5( $job_id );
-			$cache_key   = get_transient( $pending_key );
-			if ( $cache_key ) {
-				$ttl = max( 1, (int) $settings['cache_ttl_days'] ) * DAY_IN_SECONDS;
-				set_transient(
-					$cache_key,
-					array(
-						'audio_url' => $st['audio_url'],
-						'duration'  => isset( $st['duration'] ) ? (float) $st['duration'] : 0.0,
-					),
-					$ttl
-				);
-				delete_transient( $pending_key );
-			}
+			$ttl = max( 1, (int) $settings['cache_ttl_days'] ) * DAY_IN_SECONDS;
+			set_transient(
+				$cache_key,
+				array(
+					'audio_url' => $st['audio_url'],
+					'duration'  => isset( $st['duration'] ) ? (float) $st['duration'] : 0.0,
+				),
+				$ttl
+			);
+			set_transient( $done_key, array( 'audio_url' => $st['audio_url'] ), 15 * MINUTE_IN_SECONDS );
+			delete_transient( $pending_key );
 		}
 		return new WP_REST_Response(
 			array(
@@ -1090,15 +1100,15 @@ class Qtale_TTS_Shortcode {
 		$text = trim( $text );
 
 		if ( $text === '' ) {
-			return self::error_box( __( 'Q-Tale: ingen tekst angitt for shortcode.', 'qtale-tts' ) );
+			return self::error_box( __( 'Q-Tale: ingen tekst angitt for shortcode.', 'q-tale-tts' ) );
 		}
 		// mb_strlen: feilmeldingen under sier «tegn», så den MÅ måle tegn. Med strlen
 		// ble norsk tekst på ~4700 tegn avvist med påstand om at den var over 5000.
 		if ( mb_strlen( $text ) > 5000 ) {
-			return self::error_box( __( 'Q-Tale: shortcode-tekst > 5000 tegn (bruk Generator i portalen for lengre).', 'qtale-tts' ) );
+			return self::error_box( __( 'Q-Tale: shortcode-tekst > 5000 tegn (bruk Generator i portalen for lengre).', 'q-tale-tts' ) );
 		}
 		if ( $settings['api_key'] === '' ) {
-			return self::error_box( __( 'Q-Tale: API-nøkkel ikke konfigurert. Innstillinger → Q-Tale TTS.', 'qtale-tts' ) );
+			return self::error_box( __( 'Q-Tale: API-nøkkel ikke konfigurert. Innstillinger → Q-Tale TTS.', 'q-tale-tts' ) );
 		}
 
 		$design = array_key_exists( $atts['design'], Qtale_TTS::designs() ) ? $atts['design'] : 'odin';
@@ -1180,11 +1190,11 @@ class Qtale_TTS_Shortcode {
 			'<div id="%1$s" class="qtale-player-embed"%2$s>%3$s</div>',
 			esc_attr( $container_id ),
 			$attr_html,
-			$pending ? esc_html__( 'Genererer lyd …', 'qtale-tts' ) : ''
+			$pending ? esc_html__( 'Genererer lyd …', 'q-tale-tts' ) : ''
 		);
 
 		if ( $pending ) {
-			$out .= self::pending_poll_script( $container_id );
+			self::pending_poll_script( $container_id );
 		}
 		return $out;
 	}
@@ -1207,9 +1217,9 @@ class Qtale_TTS_Shortcode {
 	private static function pending_poll_script( $id ) {
 		// Polls /qtale-tts/v1/status/{job} every 1.5 s up to 60 s. When audio_url
 		// arrives, sets data-audio on the container and lets qtale-player.js take over.
+		// Attached as an inline script to the (already enqueued) player handle.
 		ob_start();
 		?>
-		<script>
 		(function(){
 			const el = document.getElementById(<?php echo wp_json_encode( $id ); ?>);
 			if (!el) return;
@@ -1240,9 +1250,8 @@ class Qtale_TTS_Shortcode {
 			};
 			setTimeout(tick, 1500);
 		})();
-		</script>
 		<?php
-		return (string) ob_get_clean();
+		wp_add_inline_script( Qtale_TTS::SCRIPT_HANDLE, (string) ob_get_clean() );
 	}
 
 	private static function error_box( $msg ) {

@@ -82,10 +82,10 @@ class Qtale_TTS_Auto {
 		if ( $text === '' ) {
 			return $content;
 		}
-		// v2.4.3 — Dual-Player Addon: hvis aktivert + addon-gating OK + begge slots satt + validering OK,
+		// Dual Player: hvis aktivert + begge slots satt + validering OK,
 		// rendrer vi BEGGE playerne i en flex-container (horisontal/vertikal). Validering:
 		// nøyaktig én må ha play-knapp (play_shape!='none') — fanges via cached design-list.
-		if ( ! empty( $s['dual_player_addon'] ) && ! empty( $s['dual_enabled'] ) && ! empty( $s['dual_slot1_id'] ) && ! empty( $s['dual_slot2_id'] ) ) {
+		if ( ! empty( $s['dual_enabled'] ) && ! empty( $s['dual_slot1_id'] ) && ! empty( $s['dual_slot2_id'] ) ) {
 			$psmap = self::dual_play_shape_map();
 			$ps1   = isset( $psmap[ $s['dual_slot1_id'] ] ) ? $psmap[ $s['dual_slot1_id'] ] : 'circle';
 			$ps2   = isset( $psmap[ $s['dual_slot2_id'] ] ) ? $psmap[ $s['dual_slot2_id'] ] : 'circle';
@@ -115,11 +115,11 @@ class Qtale_TTS_Auto {
 			// Invalid combination: leave an HTML comment in the page source (so the admin can see why)
 			// and fall back to the single player below.
 			$reason = ( $util1 && $util2 )
-				? __( 'Both designs lack a play button. Pick ONE with a play button.', 'qtale-tts' )
-				: __( 'Both designs have a play button. Pick ONE utility-only design (play_shape=none).', 'qtale-tts' );
+				? __( 'Both designs lack a play button. Pick ONE with a play button.', 'q-tale-tts' )
+				: __( 'Both designs have a play button. Pick ONE utility-only design (play_shape=none).', 'q-tale-tts' );
 			$content = '<!-- ' . esc_html( sprintf(
 				/* translators: %s: reason the dual-player configuration is invalid */
-				__( 'Qtale dual-player invalid: %s. Falling back to single player.', 'qtale-tts' ),
+				__( 'Qtale dual-player invalid: %s. Falling back to single player.', 'q-tale-tts' ),
 				$reason
 			) ) . ' -->' . $content;
 		}

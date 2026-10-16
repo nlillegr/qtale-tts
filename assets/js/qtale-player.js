@@ -39,6 +39,12 @@
 (function(global){
   'use strict';
 
+  // Flag icons ship next to this script (/static/flags/ on qtale.no, assets/flags/ in the
+  // WordPress plugin where QTALE_EMBED_ASSETS.flags points at them). No CDN.
+  const _SELF = (typeof document !== 'undefined' && document.currentScript && document.currentScript.src) ? String(document.currentScript.src) : '';
+  const _SELF_DIR = _SELF ? _SELF.replace(/[?#].*$/, '').replace(/\/[^/]*$/, '') : '';
+  const LOCAL_FLAGS = (_SELF_DIR ? _SELF_DIR.replace(/\/js$/, '') : '/static') + '/flags';
+
   // ─────────────────────────────────────────────────────────────────
   // CSS — wholesale port from app.qtale.no/player (Odin + Tor only)
   // ─────────────────────────────────────────────────────────────────
@@ -534,9 +540,8 @@
       const fl = document.createElement('link');
       fl.id = 'qtale-flag-icons-css';
       fl.rel = 'stylesheet';
-      // Pakket i WordPress-pluginen: lokal flagg-CSS (QTALE_EMBED_ASSETS.flags); ellers CDN.
-      const _fa = (global.QTALE_EMBED_ASSETS && global.QTALE_EMBED_ASSETS.flags) ? String(global.QTALE_EMBED_ASSETS.flags).replace(/\/+$/, '') + '/flag-icons.css' : '';
-      fl.href = _fa || 'https://cdn.jsdelivr.net/gh/lipis/flag-icons@7.2.3/css/flag-icons.min.css';
+      const _fb = (global.QTALE_EMBED_ASSETS && global.QTALE_EMBED_ASSETS.flags) ? String(global.QTALE_EMBED_ASSETS.flags) : LOCAL_FLAGS;
+      fl.href = _fb.replace(/\/+$/, '') + '/flag-icons.css';
       document.head.appendChild(fl);
     }
   }

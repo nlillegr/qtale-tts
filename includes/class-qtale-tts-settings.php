@@ -22,18 +22,352 @@ class Qtale_TTS_Settings {
 		add_action( 'wp_ajax_qtale_tts_cs_test', array( __CLASS__, 'ajax_cs_test' ) );
 		add_action( 'wp_ajax_qtale_tts_cs_save', array( __CLASS__, 'ajax_cs_save' ) );
 		add_action( 'wp_ajax_qtale_tts_cs_delete', array( __CLASS__, 'ajax_cs_delete' ) );
-		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_admin_css' ) );
+		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_admin_assets' ) );
 	}
 
-	public static function enqueue_admin_css( $hook ) {
+	public static function enqueue_admin_assets( $hook ) {
 		if ( $hook !== 'settings_page_qtale-tts' ) {
 			return;
 		}
-		wp_add_inline_style( 'common', self::admin_css() );
+		wp_register_style( 'qtale-tts-admin', false, array(), QTALE_TTS_VERSION );
+		wp_enqueue_style( 'qtale-tts-admin' );
+		wp_add_inline_style( 'qtale-tts-admin', self::admin_css() );
+		wp_register_script( 'qtale-tts-admin', false, array(), QTALE_TTS_VERSION, true );
+		wp_enqueue_script( 'qtale-tts-admin' );
+		wp_add_inline_script( 'qtale-tts-admin', self::settings_page_js() );
+	}
+
+	/**
+	 * All JavaScript for the settings page, attached as an inline script to an
+	 * inline-only handle (see enqueue_admin_assets). Runs in the footer, after the DOM.
+	 */
+	private static function settings_page_js() {
+		$settings = Qtale_TTS::settings();
+		$has_key  = ! empty( $settings['api_key'] );
+		ob_start();
+		?>
+					(function(){
+						const radios = document.querySelectorAll('input[name="qtale_player_source"]');
+						const egenSec = document.getElementById('qtale-egen-section');
+						const stdSec  = document.getElementById('qtale-standard-section');
+						const designSelect = document.querySelector('select[name="qtale_tts_settings[default_design_public_id]"]');
+						radios.forEach(r => r.addEventListener('change', () => {
+							const useEgen = r.value === 'egen' && r.checked;
+							if (useEgen) {
+								egenSec.style.display = '';
+								stdSec.style.display = 'none';
+								// Visual toggle background
+								radios.forEach(rr => {
+									rr.parentElement.style.background = rr.value === 'egen' ? '#fff' : 'transparent';
+									rr.parentElement.style.color      = rr.value === 'egen' ? '#E85124' : '#64748b';
+									rr.parentElement.style.boxShadow  = rr.value === 'egen' ? '0 1px 3px rgba(0,0,0,.08)' : 'none';
+								});
+							} else if (r.value === 'standard' && r.checked) {
+								egenSec.style.display = 'none';
+								stdSec.style.display = '';
+								// Clear default_design_public_id when switching to standard
+								if (designSelect) designSelect.value = '';
+								radios.forEach(rr => {
+									rr.parentElement.style.background = rr.value === 'standard' ? '#fff' : 'transparent';
+									rr.parentElement.style.color      = rr.value === 'standard' ? '#E85124' : '#64748b';
+									rr.parentElement.style.boxShadow  = rr.value === 'standard' ? '0 1px 3px rgba(0,0,0,.08)' : 'none';
+								});
+							}
+						}));
+					})();
+
+				(function(){
+					var btn = document.getElementById('qtale-flush-queue-btn');
+					if (!btn) return;
+					var out = document.getElementById('qtale-flush-queue-result');
+					btn.addEventListener('click', function(){
+						btn.disabled = true;
+						var orig = btn.textContent;
+						btn.textContent = '<?php echo esc_js( __( 'Tømmer …', 'q-tale-tts' ) ); ?>';
+						if (out) out.textContent = '';
+						var fd = new FormData();
+						fd.append('action', 'qtale_tts_flush_queue');
+						fd.append('_wpnonce', '<?php echo esc_js( wp_create_nonce( 'qtale_tts_flush_queue' ) ); ?>');
+						fetch(ajaxurl, { method: 'POST', credentials: 'same-origin', body: fd })
+							.then(function(r){ return r.json(); })
+							.then(function(j){
+								btn.disabled = false; btn.textContent = orig;
+								if (!out) return;
+								if (j && j.success && j.data) { out.style.color = '#0a7f3a'; out.textContent = j.data.message; }
+								else { out.style.color = '#b91c1c'; out.textContent = (j && j.data && j.data.message) ? j.data.message : '<?php echo esc_js( __( 'Feilet', 'q-tale-tts' ) ); ?>'; }
+							})
+							.catch(function(e){ btn.disabled = false; btn.textContent = orig; if (out){ out.style.color = '#b91c1c'; out.textContent = e.message; } });
+					});
+				})();
+
+			(function(){
+				// ── Refresh designs button ──
+				const rBtn = document.getElementById('qtale-refresh-designs');
+				if (rBtn) {
+					rBtn.addEventListener('click', async () => {
+						const status = document.getElementById('qtale-refresh-status');
+						const list   = document.getElementById('qtale-designs-list');
+						rBtn.disabled = true;
+						status.textContent = '<?php echo esc_js( __( 'Henter…', 'q-tale-tts' ) ); ?>';
+						status.style.color = '#64748b';
+						try {
+							const fd = new FormData();
+							fd.append('action', 'qtale_tts_refresh_designs');
+							fd.append('_wpnonce', '<?php echo esc_js( wp_create_nonce( 'qtale_tts_refresh_designs' ) ); ?>');
+							const r = await fetch(ajaxurl, { method: 'POST', body: fd, credentials: 'same-origin' });
+							const j = await r.json();
+							if (j.success) {
+								status.textContent = j.data.diag || (j.data.count + ' <?php echo esc_js( __( 'designs hentet', 'q-tale-tts' ) ); ?>');
+								status.style.color = (j.data.verify_count === j.data.count) ? '#0a7f3a' : '#dc2626';
+								if (j.data.verify_count === j.data.count) {
+									setTimeout(() => location.reload(), 1200);
+								}
+							} else {
+								status.textContent = (j.data && j.data.message) ? j.data.message : '<?php echo esc_js( __( 'Feilet', 'q-tale-tts' ) ); ?>';
+								status.style.color = '#b40000';
+							}
+						} catch (e) {
+							status.textContent = e.message;
+							status.style.color = '#b40000';
+						} finally {
+							rBtn.disabled = false;
+						}
+					});
+				}
+				// ── Click shortcode → copy to clipboard ──
+				document.querySelectorAll('[data-copy]').forEach(el => {
+					el.addEventListener('click', async () => {
+						const txt = el.getAttribute('data-copy');
+						try { await navigator.clipboard.writeText(txt); } catch(e){
+							const ta = document.createElement('textarea'); ta.value = txt;
+							document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+						}
+						const orig = el.style.background;
+						el.style.background = '#22c55e';
+						setTimeout(() => { el.style.background = orig; }, 400);
+					});
+				});
+				// ── Test API key button ──
+				const btn = document.getElementById('qtale-test-key');
+				if (!btn) return;
+				btn.addEventListener('click', async () => {
+					const res = document.getElementById('qtale-test-result');
+					res.textContent = '<?php echo esc_js( __( 'Tester…', 'q-tale-tts' ) ); ?>';
+					try {
+						const fd = new FormData();
+						fd.append('action', 'qtale_tts_test_key');
+						fd.append('_wpnonce', '<?php echo esc_js( wp_create_nonce( 'qtale_tts_test_key' ) ); ?>');
+						fd.append('key', document.getElementById('qtale-api-key').value);
+						const r = await fetch(ajaxurl, { method: 'POST', body: fd, credentials: 'same-origin' });
+						const j = await r.json();
+						if (j.success) {
+							const d = j.data;
+							res.textContent = '';
+							const strong = document.createElement('strong');
+							strong.textContent = d.tier_label || '';
+							const small = document.createElement('small');
+							small.textContent = '<?php echo esc_js( __( 'Last siden på nytt for å se oppdatert kontoinformasjon.', 'q-tale-tts' ) ); ?>';
+							res.append(
+								'<?php echo esc_js( __( 'Verifisert — ', 'q-tale-tts' ) ); ?>',
+								strong,
+								' · ' + (d.voice_count || 0) + '<?php echo esc_js( __( ' stemmer', 'q-tale-tts' ) ); ?>',
+								document.createElement('br'),
+								small
+							);
+							res.style.color = '#0a7f3a';
+						} else {
+							res.textContent = (j.data && j.data.message) ? j.data.message : '<?php echo esc_js( __( 'Feilet', 'q-tale-tts' ) ); ?>';
+							res.style.color = '#b40000';
+						}
+					} catch (e) {
+						res.textContent = e.message;
+						res.style.color = '#b40000';
+					}
+				});
+			})();
+
+			(function(){
+				const NONCE   = '<?php echo esc_js( wp_create_nonce( 'qtale_tts_cloud_storage' ) ); ?>';
+				const HAS_KEY = <?php echo esc_js( $has_key ? 'true' : 'false' ); ?>;
+				const STATUS_DIV = document.getElementById('qtale-cs-status');
+				const BACKEND_SEL = document.getElementById('qtale-cs-backend');
+				const AGE_INP   = document.getElementById('qtale-cs-age');
+				const URL_INP   = document.getElementById('qtale-cs-urlbase');
+				const MSG       = document.getElementById('qtale-cs-msg');
+				const FORMS = {
+					ftp: document.getElementById('qtale-cs-form-ftp'),
+					sftp: document.getElementById('qtale-cs-form-sftp'),
+					s3: document.getElementById('qtale-cs-form-s3'),
+					wasabi: document.getElementById('qtale-cs-form-s3compat'),
+					r2: document.getElementById('qtale-cs-form-s3compat'),
+					b2: document.getElementById('qtale-cs-form-s3compat'),
+				};
+				function showForm(type){
+					Object.entries(FORMS).forEach(([t,el])=>{ if(el) el.hidden = (t !== type) && !(el === FORMS[type]); });
+					// Shared s3compat container is used for wasabi/r2/b2
+					const compat = document.getElementById('qtale-cs-form-s3compat');
+					if (compat) compat.hidden = !(type === 'wasabi' || type === 'r2' || type === 'b2');
+					if (FORMS.s3) FORMS.s3.hidden = (type !== 's3');
+					if (FORMS.ftp) FORMS.ftp.hidden = (type !== 'ftp');
+					if (FORMS.sftp) FORMS.sftp.hidden = (type !== 'sftp');
+				}
+				BACKEND_SEL.addEventListener('change', ()=> showForm(BACKEND_SEL.value));
+				function gather(){
+					const type = BACKEND_SEL.value;
+					if (!type) return null;
+					let panel = FORMS[type];
+					if (type === 'wasabi' || type === 'r2' || type === 'b2') {
+						panel = document.getElementById('qtale-cs-form-s3compat');
+					}
+					const creds = {};
+					if (panel) {
+						panel.querySelectorAll('[data-cs-creds]').forEach(el => {
+							const k = el.getAttribute('data-cs-creds');
+							const v = (el.value || '').trim();
+							if (v) creds[k] = v;
+						});
+					}
+					return {
+						backend_type: type,
+						age_threshold_days: parseInt(AGE_INP.value, 10) || 30,
+						url_base: URL_INP.value.trim(),
+						creds: creds,
+					};
+				}
+				// All calls go to admin-ajax; the server adds the API key and talks to Q-Tale.
+				async function apiCall(action, fields){
+					const fd = new FormData();
+					fd.append('action', action);
+					fd.append('nonce', NONCE);
+					if (fields) {
+						Object.entries(fields).forEach(([k, v]) => {
+							if (v && typeof v === 'object') {
+								Object.entries(v).forEach(([ck, cv]) => fd.append(k + '[' + ck + ']', cv));
+							} else if (v !== undefined && v !== null) {
+								fd.append(k, v);
+							}
+						});
+					}
+					let j = null;
+					try {
+						const r = await fetch(ajaxurl, { method: 'POST', credentials: 'same-origin', body: fd });
+						j = await r.json();
+					} catch (e) {
+						return { ok: false, body: { message: e.message } };
+					}
+					if (j && j.success) return { ok: true, body: j.data || {} };
+					return { ok: false, body: (j && j.data) || { message: '<?php echo esc_js( __( 'Feilet', 'q-tale-tts' ) ); ?>' } };
+				}
+				function setMsg(text, color){
+					MSG.textContent = text;
+					MSG.style.color = color || '#0a7f3a';
+				}
+				// parts: array of strings or { b: 'bold text' } — rendered with textContent only.
+				function showStatus(parts, css){
+					STATUS_DIV.textContent = '';
+					const box = document.createElement('div');
+					box.style.cssText = css;
+					parts.forEach(p => {
+						if (p && typeof p === 'object') {
+							const s = document.createElement('strong');
+							s.textContent = p.b;
+							box.appendChild(s);
+						} else {
+							box.appendChild(document.createTextNode(p));
+						}
+					});
+					STATUS_DIV.appendChild(box);
+				}
+				const CSS_ERR  = 'color:#b40000;font-size:13px;';
+				const CSS_WARN = 'background:#fef3c7;border:1px solid #fbbf24;border-radius:8px;padding:10px 14px;font-size:13px;color:#78350f;';
+				const CSS_OK   = 'background:#dcfce7;border:1px solid #4ade80;border-radius:8px;padding:10px 14px;font-size:13px;color:#14532d;';
+				async function loadCurrent(){
+					if (!HAS_KEY) {
+						showStatus(['<?php echo esc_js( __( 'Sett API-nøkkel og lagre først for å konfigurere cloud storage.', 'q-tale-tts' ) ); ?>'], CSS_ERR);
+						return;
+					}
+					const res = await apiCall('qtale_tts_cs_load');
+					if (!res.ok) { showStatus([(res.body.message || res.body.error || '')], CSS_ERR); return; }
+					const configs = (res.body && res.body.configs) || [];
+					if (configs.length === 0) {
+						showStatus(['<?php echo esc_js( __( 'Ingen cloud storage konfigurert. Velg en backend nedenfor for å aktivere.', 'q-tale-tts' ) ); ?>'], CSS_WARN);
+						return;
+					}
+					const c = configs[0];
+					const usedGB = ((c.bytes_used || 0) / 1e9).toFixed(2);
+					const parts = [
+						{ b: '<?php echo esc_js( __( 'Aktiv:', 'q-tale-tts' ) ); ?>' }, ' ' + String(c.backend_type || '').toUpperCase(),
+						' · ', { b: usedGB + ' GB' }, ' <?php echo esc_js( __( 'lagret cold-tier', 'q-tale-tts' ) ); ?>',
+						' · <?php echo esc_js( __( 'flytter filer eldre enn', 'q-tale-tts' ) ); ?> ', { b: c.age_threshold_days + ' <?php echo esc_js( __( 'dager', 'q-tale-tts' ) ); ?>' }
+					];
+					if (c.last_run_at) parts.push(' · <?php echo esc_js( __( 'sist kjørt', 'q-tale-tts' ) ); ?>: ' + c.last_run_at);
+					showStatus(parts, CSS_OK);
+					// Pre-fill the form
+					BACKEND_SEL.value = c.backend_type;
+					AGE_INP.value = c.age_threshold_days;
+					URL_INP.value = c.url_base || '';
+					showForm(c.backend_type);
+					// Fill the non-sensitive credential fields
+					const target = c.backend_type;
+					let panel = FORMS[target];
+					if (target === 'wasabi' || target === 'r2' || target === 'b2') panel = document.getElementById('qtale-cs-form-s3compat');
+					if (panel && c.creds) {
+						Object.entries(c.creds).forEach(([k, v]) => {
+							const el = panel.querySelector('[data-cs-creds="' + k + '"]');
+							if (el) el.value = v;
+						});
+					}
+				}
+				document.getElementById('qtale-cs-test').addEventListener('click', async ()=>{
+					const data = gather();
+					if (!data) { setMsg('<?php echo esc_js( __( 'Velg en backend først', 'q-tale-tts' ) ); ?>', '#b40000'); return; }
+					setMsg('<?php echo esc_js( __( 'Tester…', 'q-tale-tts' ) ); ?>', '#475569');
+					const r = await apiCall('qtale_tts_cs_test', data);
+					if (r.ok && r.body.ok) setMsg(r.body.message || '<?php echo esc_js( __( 'OK', 'q-tale-tts' ) ); ?>', '#0a7f3a');
+					else setMsg(r.body.message || r.body.error || '<?php echo esc_js( __( 'Feilet', 'q-tale-tts' ) ); ?>', '#b40000');
+				});
+				document.getElementById('qtale-cs-save').addEventListener('click', async ()=>{
+					const data = gather();
+					if (!data) { setMsg('<?php echo esc_js( __( 'Velg en backend først', 'q-tale-tts' ) ); ?>', '#b40000'); return; }
+					setMsg('<?php echo esc_js( __( 'Lagrer…', 'q-tale-tts' ) ); ?>', '#475569');
+					const r = await apiCall('qtale_tts_cs_save', data);
+					if (r.ok && r.body.ok) {
+						setMsg('<?php echo esc_js( __( 'Lagret', 'q-tale-tts' ) ); ?>', '#0a7f3a');
+						loadCurrent();
+					} else {
+						setMsg(r.body.message || r.body.error || '<?php echo esc_js( __( 'Feilet', 'q-tale-tts' ) ); ?>', '#b40000');
+					}
+				});
+				document.getElementById('qtale-cs-delete').addEventListener('click', async ()=>{
+					if (!confirm('<?php echo esc_js( __( 'Slette cloud storage-konfigurasjon? (Eksisterende cold-filer ligger der de er — kun deaktivering)', 'q-tale-tts' ) ); ?>')) return;
+					const type = BACKEND_SEL.value || 'ftp';
+					setMsg('<?php echo esc_js( __( 'Sletter…', 'q-tale-tts' ) ); ?>', '#475569');
+					const r = await apiCall('qtale_tts_cs_delete', { backend_type: type });
+					if (r.ok && r.body.ok) {
+						setMsg('<?php echo esc_js( __( 'Slettet', 'q-tale-tts' ) ); ?>', '#0a7f3a');
+						BACKEND_SEL.value = ''; showForm(''); loadCurrent();
+					} else {
+						setMsg(r.body.message || r.body.error || '<?php echo esc_js( __( 'Feilet', 'q-tale-tts' ) ); ?>', '#b40000');
+					}
+				});
+				loadCurrent();
+			})();
+		<?php
+		return (string) ob_get_clean();
 	}
 
 	private static function admin_css() {
 		return "
+					.qtale-card-addon{
+						position:relative;
+						background:linear-gradient(135deg, rgba(168,85,247,.04), rgba(236,72,153,.02));
+						border:1px solid rgba(168,85,247,.32);
+						box-shadow:0 0 16px rgba(168,85,247,.08);
+					}
+					.qtale-card-addon::before{
+						content:\'\';position:absolute;top:0;left:0;right:0;height:2px;
+						background:linear-gradient(90deg,transparent 0,#A855F7 30%,#EC4899 50%,#A855F7 70%,transparent 100%);
+					}
 		.qtale-wrap{max-width:980px;margin:20px 0;font-family:-apple-system,BlinkMacSystemFont,'Inter',sans-serif;}
 		/* WP admin notice — make readable against our hero/card background */
 		.qtale-wrap .notice,
@@ -258,8 +592,8 @@ class Qtale_TTS_Settings {
 
 	public static function menu() {
 		add_options_page(
-			__( 'Q-Tale TTS', 'qtale-tts' ),
-			__( 'Q-Tale TTS', 'qtale-tts' ),
+			__( 'Q-Tale TTS', 'q-tale-tts' ),
+			__( 'Q-Tale TTS', 'q-tale-tts' ),
 			'manage_options',
 			'qtale-tts',
 			array( __CLASS__, 'render_page' )
@@ -276,40 +610,40 @@ class Qtale_TTS_Settings {
 		);
 
 		// Section 1: Tilkobling (connection)
-		add_settings_section( 'qtale_tts_main', '', '__return_false', 'qtale-tts' );
+		add_settings_section( 'qtale_tts_main', '', '__return_false', 'q-tale-tts' );
 		$conn_fields = array(
-			'api_key'        => __( 'API-nøkkel', 'qtale-tts' ),
-			'default_voice'  => __( 'Standard stemme-ID', 'qtale-tts' ),
-			'cache_ttl_days' => __( 'Cache-levetid (dager)', 'qtale-tts' ),
-			'api_base'       => __( 'API URL (avansert)', 'qtale-tts' ),
+			'api_key'        => __( 'API-nøkkel', 'q-tale-tts' ),
+			'default_voice'  => __( 'Standard stemme-ID', 'q-tale-tts' ),
+			'cache_ttl_days' => __( 'Cache-levetid (dager)', 'q-tale-tts' ),
+			'api_base'       => __( 'API URL (avansert)', 'q-tale-tts' ),
 		);
 		foreach ( $conn_fields as $key => $label ) {
 			add_settings_field( $key, $label, array( __CLASS__, 'render_field' ), 'qtale-tts', 'qtale_tts_main', array( 'key' => $key ) );
 		}
 
 		// Section 2: Spiller (player look)
-		add_settings_section( 'qtale_tts_player', '', '__return_false', 'qtale-tts' );
+		add_settings_section( 'qtale_tts_player', '', '__return_false', 'q-tale-tts' );
 		$player_fields = array(
-			'source_language'         => __( 'Kildespråk', 'qtale-tts' ),
-			'default_design_public_id'=> __( 'Egen player (fra Studio)', 'qtale-tts' ),
-			'default_design'          => __( 'Standard player designs', 'qtale-tts' ),
-			'default_theme'           => __( 'Tema', 'qtale-tts' ),
+			'source_language'         => __( 'Kildespråk', 'q-tale-tts' ),
+			'default_design_public_id'=> __( 'Egen player (fra Studio)', 'q-tale-tts' ),
+			'default_design'          => __( 'Standard player designs', 'q-tale-tts' ),
+			'default_theme'           => __( 'Tema', 'q-tale-tts' ),
 		);
 		foreach ( $player_fields as $key => $label ) {
 			add_settings_field( $key, $label, array( __CLASS__, 'render_field' ), 'qtale-tts', 'qtale_tts_player', array( 'key' => $key ) );
 		}
 
 		// Section 3: Atferd (behaviour)
-		add_settings_section( 'qtale_tts_behavior', '', '__return_false', 'qtale-tts' );
+		add_settings_section( 'qtale_tts_behavior', '', '__return_false', 'q-tale-tts' );
 		$beh_fields = array(
-			'auto_generate'    => __( 'Auto-generer ved publisering', 'qtale-tts' ),
-			'placement'        => __( 'Plassering', 'qtale-tts' ),
-			'placement_margin' => __( 'Player-marg (top/right/bottom/left)', 'qtale-tts' ),
-			'post_types'       => __( 'Innholdstyper', 'qtale-tts' ),
-			'min_chars_auto'   => __( 'Min. tegn for auto-generering', 'qtale-tts' ),
-			'max_chars_auto'   => __( 'Maks. tegn per auto-generering', 'qtale-tts' ),
-			'daily_limit'      => __( 'Daglig grense (0 = ubegrenset)', 'qtale-tts' ),
-			'subscriber_only'  => __( 'Kun for innlogga brukere', 'qtale-tts' ),
+			'auto_generate'    => __( 'Auto-generer ved publisering', 'q-tale-tts' ),
+			'placement'        => __( 'Plassering', 'q-tale-tts' ),
+			'placement_margin' => __( 'Player-marg (top/right/bottom/left)', 'q-tale-tts' ),
+			'post_types'       => __( 'Innholdstyper', 'q-tale-tts' ),
+			'min_chars_auto'   => __( 'Min. tegn for auto-generering', 'q-tale-tts' ),
+			'max_chars_auto'   => __( 'Maks. tegn per auto-generering', 'q-tale-tts' ),
+			'daily_limit'      => __( 'Daglig grense (0 = ubegrenset)', 'q-tale-tts' ),
+			'subscriber_only'  => __( 'Kun for innlogga brukere', 'q-tale-tts' ),
 		);
 		foreach ( $beh_fields as $key => $label ) {
 			add_settings_field( $key, $label, array( __CLASS__, 'render_field' ), 'qtale-tts', 'qtale_tts_behavior', array( 'key' => $key ) );
@@ -331,7 +665,7 @@ class Qtale_TTS_Settings {
 		$out['default_design_public_id'] = isset( $input['default_design_public_id'] )
 			? sanitize_text_field( $input['default_design_public_id'] )
 			: '';
-		// Preserve fields that are set OUTSIDE the settings form (AJAX-refreshed, tier-gated, etc.)
+		// Preserve fields that are set OUTSIDE the settings form (AJAX-refreshed account info etc.)
 		// CRITICAL: WP's register_setting auto-filters update_option through sanitize_callback,
 		// so AJAX updates ALSO pass through here. Must accept fields from BOTH $input (AJAX writes)
 		// AND $existing (preserving across form-saves).
@@ -343,7 +677,6 @@ class Qtale_TTS_Settings {
 			if ( isset( $existing[ $key ] ) ) return $existing[ $key ];
 			return $default;
 		};
-		$out['allowed_designs'] = array_values( array_map( 'sanitize_key', (array) $keep( 'allowed_designs', array() ) ) );
 		$out['tier_name']       = sanitize_text_field( (string) $keep( 'tier_name', '' ) );
 		$app_base               = esc_url_raw( trim( (string) $keep( 'app_base', 'https://app.qtale.no' ) ) );
 		$out['app_base']        = $app_base !== '' ? $app_base : 'https://app.qtale.no';
@@ -389,18 +722,6 @@ class Qtale_TTS_Settings {
 		$valid_layouts        = array( 'vertical', 'horizontal' );
 		$out['dual_layout']   = isset( $input['dual_layout'] ) && in_array( $input['dual_layout'], $valid_layouts, true ) ? $input['dual_layout'] : 'vertical';
 		$out['dual_gap']      = isset( $input['dual_gap'] ) ? max( 0, min( 64, (int) $input['dual_gap'] ) ) : 8;
-		// Read-only addon flags — set by ajax_test_key / ajax_refresh_designs from /api/v1/me.
-		// Must check $input BEFORE $existing: update_option() always runs through this
-		// sanitize callback (register_setting auto-filter), so reading only $existing would
-		// silently revert the AJAX write.
-		$pick_flag = function( $key ) use ( $input, $existing ) {
-			if ( array_key_exists( $key, $input ) )    return ! empty( $input[ $key ] ) ? 1 : 0;
-			if ( array_key_exists( $key, $existing ) ) return ! empty( $existing[ $key ] ) ? 1 : 0;
-			return 0;
-		};
-		$out['dual_player_addon']       = $pick_flag( 'dual_player_addon' );
-		$out['translation_modal_addon'] = $pick_flag( 'translation_modal_addon' );
-		$out['utility_pack_addon']      = $pick_flag( 'utility_pack_addon' );
 		return $out;
 	}
 
@@ -417,8 +738,8 @@ class Qtale_TTS_Settings {
 					'<p class="description">%4$s</p>',
 					esc_attr( $name ),
 					esc_attr( $value ),
-					esc_html__( 'Test nøkkel', 'qtale-tts' ),
-					esc_html__( 'Finn nøkkelen din på app.qtale.no → API-keys.', 'qtale-tts' )
+					esc_html__( 'Test nøkkel', 'q-tale-tts' ),
+					esc_html__( 'Finn nøkkelen din på app.qtale.no → API-keys.', 'q-tale-tts' )
 				);
 				break;
 			case 'default_voice':
@@ -426,8 +747,8 @@ class Qtale_TTS_Settings {
 					'<input type="text" name="%1$s" value="%2$s" class="regular-text" placeholder="%3$s" /><p class="description">%4$s</p>',
 					esc_attr( $name ),
 					esc_attr( $value ),
-					esc_attr__( 'kontoens standardstemme', 'qtale-tts' ),
-					esc_html__( 'La feltet stå tomt for å bruke standardstemmen på Q-Tale-kontoen din (anbefalt — den passer pakken din). Stemme-ID-er finner du på app.qtale.no → Stemmer.', 'qtale-tts' )
+					esc_attr__( 'kontoens standardstemme', 'q-tale-tts' ),
+					esc_html__( 'La feltet stå tomt for å bruke standardstemmen på Q-Tale-kontoen din (anbefalt — den passer pakken din). Stemme-ID-er finner du på app.qtale.no → Stemmer.', 'q-tale-tts' )
 				);
 				break;
 			case 'api_base':
@@ -444,14 +765,14 @@ class Qtale_TTS_Settings {
 				if ( empty( $designs ) ) {
 					printf(
 						'<em style="color:#64748b;">%s</em><p class="description">%s</p>',
-						esc_html__( 'Ingen player-designs hentet ennå.', 'qtale-tts' ),
-						esc_html__( 'Klikk «Refresh designs» nederst → designs du har lagret på app.qtale.no/player-designer dukker opp her.', 'qtale-tts' )
+						esc_html__( 'Ingen player-designs hentet ennå.', 'q-tale-tts' ),
+						esc_html__( 'Klikk «Refresh designs» nederst → designs du har lagret på app.qtale.no/player-designer dukker opp her.', 'q-tale-tts' )
 					);
 				} else {
 					echo '<select name="' . esc_attr( $name ) . '" style="min-width:300px;">';
 					printf( '<option value="" %s>— %s —</option>',
 						selected( $value, '', false ),
-						esc_html__( 'Ikke valgt (bruk legacy [qtale])', 'qtale-tts' )
+						esc_html__( 'Ikke valgt (bruk legacy [qtale])', 'q-tale-tts' )
 					);
 					foreach ( $designs as $d ) {
 						printf(
@@ -464,15 +785,14 @@ class Qtale_TTS_Settings {
 					echo '</select>';
 					printf(
 						'<p class="description">%s</p>',
-						esc_html__( 'Velg en av dine Studio-designs — overstyrer «Spiller-design (legacy)» og bruker', 'qtale-tts' )
-						. '<br>' . esc_html__( 'det nye embed-systemet med flerspråk-velger.', 'qtale-tts' )
+						esc_html__( 'Velg en av dine Studio-designs — overstyrer «Spiller-design (legacy)» og bruker', 'q-tale-tts' )
+						. '<br>' . esc_html__( 'det nye embed-systemet med flerspråk-velger.', 'q-tale-tts' )
 					);
 				}
 				break;
 			case 'default_design':
 				echo '<select name="' . esc_attr( $name ) . '">';
-				$allowed = Qtale_TTS::allowed_designs_map();
-				foreach ( $allowed as $slug => $label ) {
+				foreach ( Qtale_TTS::designs() as $slug => $label ) {
 					printf(
 						'<option value="%1$s" %3$s>%2$s</option>',
 						esc_attr( $slug ),
@@ -481,17 +801,6 @@ class Qtale_TTS_Settings {
 					);
 				}
 				echo '</select>';
-				if ( count( $allowed ) < count( Qtale_TTS::designs() ) ) {
-					$tier = ( $settings['tier_name'] ? ' (' . $settings['tier_name'] . ')' : '' );
-					printf(
-						'<p class="description">%s</p>',
-						esc_html( sprintf(
-							/* translators: %s: tier name. */
-							__( 'Disse designene er tilgjengelige i din pakke%s. Oppgrader for fler.', 'qtale-tts' ),
-							$tier
-						) )
-					);
-				}
 				break;
 			case 'default_theme':
 				echo '<select name="' . esc_attr( $name ) . '">';
@@ -514,7 +823,7 @@ class Qtale_TTS_Settings {
 					selected( $value, '', false ),
 					esc_html( sprintf(
 						/* translators: %s: detected locale */
-						__( 'Auto fra WordPress (%s)', 'qtale-tts' ),
+						__( 'Auto fra WordPress (%s)', 'q-tale-tts' ),
 						$auto ? strtoupper( $auto ) : '—'
 					) )
 				);
@@ -529,8 +838,8 @@ class Qtale_TTS_Settings {
 				echo '</select>';
 				printf(
 					'<p class="description">%s</p>',
-					esc_html__( 'Språk på artiklene dine. Visitor-oversettelser bruker dette som start­punkt.', 'qtale-tts' )
-					. '<br>' . esc_html__( 'Tomt = bruk WordPress-locale automatisk.', 'qtale-tts' )
+					esc_html__( 'Språk på artiklene dine. Visitor-oversettelser bruker dette som start­punkt.', 'q-tale-tts' )
+					. '<br>' . esc_html__( 'Tomt = bruk WordPress-locale automatisk.', 'q-tale-tts' )
 				);
 				break;
 			case 'cache_ttl_days':
@@ -539,7 +848,7 @@ class Qtale_TTS_Settings {
 					'<span class="description">%3$s</span>',
 					esc_attr( $name ),
 					(int) $value,
-					esc_html__( 'Hvor lenge audio-URL-er bufres lokalt. Hold den LAVERE enn «Flytt filer eldre enn» i Cloud Storage — ellers kan en bufret URL peke på en fil som allerede er flyttet til arkivet, og leserne får 404.', 'qtale-tts' )
+					esc_html__( 'Hvor lenge audio-URL-er bufres lokalt. Hold den LAVERE enn «Flytt filer eldre enn» i Cloud Storage — ellers kan en bufret URL peke på en fil som allerede er flyttet til arkivet, og leserne får 404.', 'q-tale-tts' )
 				);
 				break;
 			case 'auto_generate':
@@ -549,8 +858,8 @@ class Qtale_TTS_Settings {
 					esc_attr( $name ),
 					checked( $value, 1, false ),
 					$key === 'auto_generate'
-						? esc_html__( 'Generer lyd automatisk når et innlegg publiseres', 'qtale-tts' )
-						: esc_html__( 'Bare innlogga brukere kan høre lyden', 'qtale-tts' )
+						? esc_html__( 'Generer lyd automatisk når et innlegg publiseres', 'q-tale-tts' )
+						: esc_html__( 'Bare innlogga brukere kan høre lyden', 'q-tale-tts' )
 				);
 				break;
 			case 'placement':
@@ -596,7 +905,7 @@ class Qtale_TTS_Settings {
 					. '<p class="description">%3$s</p>',
 					esc_attr( $name ),
 					(int) $value,
-					esc_html__( 'Lengre artikler KUTTES her — lyden stopper midt i teksten og «…» legges til. Sett den høyere enn din lengste artikkel. Maks 50 000.', 'qtale-tts' )
+					esc_html__( 'Lengre artikler KUTTES her — lyden stopper midt i teksten og «…» legges til. Sett den høyere enn din lengste artikkel. Maks 50 000.', 'q-tale-tts' )
 				);
 				break;
 			case 'placement_margin':
@@ -614,7 +923,7 @@ class Qtale_TTS_Settings {
 					. '</div>'
 					. '<p class="description">%6$s</p>',
 					esc_attr( $opt ), absint( $mt ), absint( $mr ), absint( $mb ), absint( $ml ),
-					esc_html__( 'Marg rundt auto-injisert spiller (px). Gjelder kun ved Auto-plassering over/under.', 'qtale-tts' )
+					esc_html__( 'Marg rundt auto-injisert spiller (px). Gjelder kun ved Auto-plassering over/under.', 'q-tale-tts' )
 				);
 				break;
 			default:
@@ -635,17 +944,17 @@ class Qtale_TTS_Settings {
 		?>
 		<div class="wrap qtale-wrap">
 			<div class="qtale-hero">
-				<span class="qt-badge"><?php esc_html_e( 'Q-Tale TTS', 'qtale-tts' ); ?></span>
+				<span class="qt-badge"><?php esc_html_e( 'Q-Tale TTS', 'q-tale-tts' ); ?></span>
 				<h1>
-					<?php esc_html_e( 'Profesjonell talesyntese for WordPress', 'qtale-tts' ); ?>
+					<?php esc_html_e( 'Profesjonell talesyntese for WordPress', 'q-tale-tts' ); ?>
 					<?php if ( $tier ) : ?>
 						<span class="qtale-tier-pill"><?php echo esc_html( $tier ); ?></span>
 					<?php endif; ?>
 				</h1>
 				<p>
-					<?php esc_html_e( 'Norsk premium AI-tale + 25 språk. Bruk shortcode ', 'qtale-tts' ); ?>
+					<?php esc_html_e( 'Norsk premium AI-tale + 25 språk. Bruk shortcode ', 'q-tale-tts' ); ?>
 					<code style="background:rgba(255,255,255,.12);padding:2px 8px;border-radius:6px;color:#ff8a5c;">[qtale]Tekst her[/qtale]</code>
-					<?php esc_html_e( ' eller la pluginen generere automatisk når du publiserer.', 'qtale-tts' ); ?>
+					<?php esc_html_e( ' eller la pluginen generere automatisk når du publiserer.', 'q-tale-tts' ); ?>
 				</p>
 			</div>
 
@@ -653,58 +962,8 @@ class Qtale_TTS_Settings {
 				<?php settings_fields( 'qtale_tts' ); ?>
 
 				<div class="qtale-card">
-					<h2><span class="qt-dot"></span><?php esc_html_e( 'Tilkobling', 'qtale-tts' ); ?></h2>
+					<h2><span class="qt-dot"></span><?php esc_html_e( 'Tilkobling', 'q-tale-tts' ); ?></h2>
 					<?php do_settings_fields( 'qtale-tts', 'qtale_tts_main' ); ?>
-				</div>
-
-				<?php // v2.6.3 — synlig addon-status. Viser hvilke premium-addons /api/v1/me
-				// rapporterer som aktive. Speiler addons-feltet i Test-nøkkel-respons så admin
-				// kan verifisere at addon-aktivering (Stripe-kjøp eller pilot-allowlist) har
-				// propagert til pluginen. Klikk «Refresh» eller «Test nøkkel» for å re-syncen.
-				$tx_active   = ! empty( $settings['translation_modal_addon'] );
-				$util_active = ! empty( $settings['utility_pack_addon'] );
-				$dual_active = ! empty( $settings['dual_player_addon'] );
-				?>
-				<div class="qtale-card" style="background:linear-gradient(135deg, rgba(232,81,36,.025), rgba(15,15,26,.02));">
-					<h2 style="display:flex;align-items:center;gap:10px;">
-						<span class="qt-dot"></span>
-						<?php esc_html_e( 'Aktive addons', 'qtale-tts' ); ?>
-					</h2>
-					<div style="display:flex;flex-wrap:wrap;gap:10px;margin:0;">
-						<?php
-						$addon_pill = function( $label, $active ) {
-							$bg = $active ? 'linear-gradient(135deg,rgba(16,185,129,.10),rgba(16,185,129,.04))' : 'rgba(148,163,184,.08)';
-							$bd = $active ? 'rgba(16,185,129,.45)' : 'rgba(148,163,184,.35)';
-							$col = $active ? '#047857' : '#64748b';
-							$dot_bg = $active ? '#10b981' : '#94a3b8';
-							$state = $active ? __( 'Aktiv', 'qtale-tts' ) : __( 'Inaktiv', 'qtale-tts' );
-							printf(
-								'<div style="display:inline-flex;align-items:center;gap:10px;padding:8px 14px;background:%s;border:1px solid %s;border-radius:99px;font-size:13px;color:%s;">'
-									. '<span style="display:inline-block;width:8px;height:8px;border-radius:50%%;background:%s;%s"></span>'
-									. '<strong style="font-weight:700;">%s</strong>'
-									. '<span style="color:#94a3b8;font-size:11px;letter-spacing:.04em;text-transform:uppercase;">%s</span>'
-									. '</div>',
-								esc_attr( $bg ), esc_attr( $bd ), esc_attr( $col ),
-								esc_attr( $dot_bg ),
-								esc_attr( $active ? 'box-shadow:0 0 0 3px rgba(16,185,129,.18);animation:qt-pulse 2.4s ease-in-out infinite;' : '' ),
-								esc_html( $label ),
-								esc_html( $state )
-							);
-						};
-						$addon_pill( __( 'Q-Text', 'qtale-tts' ), $tx_active );
-						$addon_pill( __( 'Verktøy-pakke',     'qtale-tts' ), $util_active );
-						$addon_pill( __( 'Dual Player',        'qtale-tts' ), $dual_active );
-						?>
-					</div>
-					<p style="font-size:12px;color:#64748b;margin:14px 0 0;">
-						<?php esc_html_e( 'Statusen leses fra /api/v1/me ved klikk på «Test nøkkel» eller «Refresh». Hvis et addon ble nylig aktivert på serveren men vises som inaktiv her, klikk en av knappene for å sync.', 'qtale-tts' ); ?>
-					</p>
-					<style>
-						@keyframes qt-pulse {
-							0%, 100% { box-shadow: 0 0 0 3px rgba(16,185,129,.18); }
-							50%      { box-shadow: 0 0 0 5px rgba(16,185,129,.06); }
-						}
-					</style>
 				</div>
 
 				<?php
@@ -713,32 +972,32 @@ class Qtale_TTS_Settings {
 				$using_egen = ! empty( $settings['default_design_public_id'] );
 				?>
 				<div class="qtale-card">
-					<h2><span class="qt-dot"></span><?php esc_html_e( 'Spiller', 'qtale-tts' ); ?></h2>
+					<h2><span class="qt-dot"></span><?php esc_html_e( 'Spiller', 'q-tale-tts' ); ?></h2>
 
 					<div style="display:flex;gap:0;padding:3px;background:#f1f5f9;border-radius:10px;margin:0 0 18px;border:1px solid #e2e8f0;">
 						<label style="flex:1;text-align:center;padding:10px 14px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:700;transition:all .15s;<?php echo esc_attr( $using_egen ? 'background:#fff;color:#E85124;box-shadow:0 1px 3px rgba(0,0,0,.08);' : 'color:#64748b;' ); ?>">
 							<input type="radio" name="qtale_player_source" value="egen" <?php checked( $using_egen ); ?> style="display:none;">
-							<span class="dashicons dashicons-art" style="font-size:16px;width:16px;height:16px;vertical-align:text-bottom;"></span> <?php esc_html_e( 'Egen player (fra Studio)', 'qtale-tts' ); ?>
+							<span class="dashicons dashicons-art" style="font-size:16px;width:16px;height:16px;vertical-align:text-bottom;"></span> <?php esc_html_e( 'Egen player (fra Studio)', 'q-tale-tts' ); ?>
 						</label>
 						<label style="flex:1;text-align:center;padding:10px 14px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:700;transition:all .15s;<?php echo esc_attr( ! $using_egen ? 'background:#fff;color:#E85124;box-shadow:0 1px 3px rgba(0,0,0,.08);' : 'color:#64748b;' ); ?>">
 							<input type="radio" name="qtale_player_source" value="standard" <?php checked( ! $using_egen ); ?> style="display:none;">
-							<span class="dashicons dashicons-controls-play" style="font-size:16px;width:16px;height:16px;vertical-align:text-bottom;"></span> <?php esc_html_e( 'Standard player', 'qtale-tts' ); ?>
+							<span class="dashicons dashicons-controls-play" style="font-size:16px;width:16px;height:16px;vertical-align:text-bottom;"></span> <?php esc_html_e( 'Standard player', 'q-tale-tts' ); ?>
 						</label>
 					</div>
 
 					<div id="qtale-egen-section" style="<?php echo esc_attr( $using_egen ? '' : 'display:none;' ); ?>">
 						<div style="background:#fff7f0;border:1px solid #fed7aa;border-radius:8px;padding:14px 16px;margin:0 0 16px;">
 							<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
-								<strong style="font-size:13px;color:#9a3412;"><?php esc_html_e( 'Egne Player-designs', 'qtale-tts' ); ?></strong>
+								<strong style="font-size:13px;color:#9a3412;"><?php esc_html_e( 'Egne Player-designs', 'q-tale-tts' ); ?></strong>
 								<button type="button" class="button button-secondary" id="qtale-refresh-designs" style="margin:0;">
-									<span class="dashicons dashicons-update" style="font-size:14px;width:14px;height:14px;vertical-align:text-bottom;"></span> <?php esc_html_e( 'Refresh', 'qtale-tts' ); ?>
+									<span class="dashicons dashicons-update" style="font-size:14px;width:14px;height:14px;vertical-align:text-bottom;"></span> <?php esc_html_e( 'Refresh', 'q-tale-tts' ); ?>
 								</button>
 							</div>
 							<?php if ( $designs_fetched_at ) : ?>
 								<div style="font-size:11px;color:#9a3412;opacity:.7;margin-bottom:8px;">
 									<?php
 									/* translators: %s: timestamp */
-									echo esc_html( sprintf( __( 'Sist hentet: %s UTC', 'qtale-tts' ), $designs_fetched_at ) );
+									echo esc_html( sprintf( __( 'Sist hentet: %s UTC', 'q-tale-tts' ), $designs_fetched_at ) );
 									?>
 								</div>
 							<?php endif; ?>
@@ -746,22 +1005,22 @@ class Qtale_TTS_Settings {
 							<div id="qtale-designs-list">
 								<?php if ( empty( $saved_designs ) ) : ?>
 									<div style="padding:14px;background:#fff;border:1px dashed #fed7aa;border-radius:6px;font-size:12px;color:#9a3412;text-align:center;">
-										<?php esc_html_e( 'Ingen designs hentet ennå. Klikk Refresh for å hente fra app.qtale.no/player-designer.', 'qtale-tts' ); ?>
+										<?php esc_html_e( 'Ingen designs hentet ennå. Klikk Refresh for å hente fra app.qtale.no/player-designer.', 'q-tale-tts' ); ?>
 									</div>
 								<?php else : ?>
 									<table style="width:100%;font-size:12px;border-collapse:collapse;">
 										<thead>
 											<tr style="background:#fff;">
-												<th style="text-align:left;padding:6px 9px;border-bottom:1px solid #fed7aa;"><?php esc_html_e( 'Navn', 'qtale-tts' ); ?></th>
-												<th style="text-align:left;padding:6px 9px;border-bottom:1px solid #fed7aa;"><?php esc_html_e( 'Shortcode', 'qtale-tts' ); ?></th>
-												<th style="text-align:left;padding:6px 9px;border-bottom:1px solid #fed7aa;"><?php esc_html_e( 'Sist endret', 'qtale-tts' ); ?></th>
+												<th style="text-align:left;padding:6px 9px;border-bottom:1px solid #fed7aa;"><?php esc_html_e( 'Navn', 'q-tale-tts' ); ?></th>
+												<th style="text-align:left;padding:6px 9px;border-bottom:1px solid #fed7aa;"><?php esc_html_e( 'Shortcode', 'q-tale-tts' ); ?></th>
+												<th style="text-align:left;padding:6px 9px;border-bottom:1px solid #fed7aa;"><?php esc_html_e( 'Sist endret', 'q-tale-tts' ); ?></th>
 											</tr>
 										</thead>
 										<tbody>
 										<?php foreach ( $saved_designs as $d ) : ?>
 											<tr>
 												<td style="padding:6px 9px;border-bottom:1px solid #ffedd5;"><strong><?php echo esc_html( $d['name'] ); ?></strong></td>
-												<td style="padding:6px 9px;border-bottom:1px solid #ffedd5;"><code data-copy="<?php echo esc_attr( $d['shortcode'] ); ?>" style="background:#0d1117;color:#86efac;padding:3px 7px;border-radius:4px;font-size:10px;cursor:pointer;" title="<?php esc_attr_e( 'Klikk for å kopiere', 'qtale-tts' ); ?>"><?php echo esc_html( $d['shortcode'] ); ?></code></td>
+												<td style="padding:6px 9px;border-bottom:1px solid #ffedd5;"><code data-copy="<?php echo esc_attr( $d['shortcode'] ); ?>" style="background:#0d1117;color:#86efac;padding:3px 7px;border-radius:4px;font-size:10px;cursor:pointer;" title="<?php esc_attr_e( 'Klikk for å kopiere', 'q-tale-tts' ); ?>"><?php echo esc_html( $d['shortcode'] ); ?></code></td>
 												<td style="padding:6px 9px;border-bottom:1px solid #ffedd5;color:#9a3412;opacity:.7;font-size:11px;"><?php echo esc_html( $d['updated_at'] ); ?></td>
 											</tr>
 										<?php endforeach; ?>
@@ -772,61 +1031,26 @@ class Qtale_TTS_Settings {
 						</div>
 
 						<table class="form-table"><tbody>
-							<tr><th><?php esc_html_e( 'Kildespråk', 'qtale-tts' ); ?></th><td><?php self::render_field( array( 'key' => 'source_language' ) ); ?></td></tr>
-							<tr><th><?php esc_html_e( 'Velg din player', 'qtale-tts' ); ?></th><td><?php self::render_field( array( 'key' => 'default_design_public_id' ) ); ?></td></tr>
+							<tr><th><?php esc_html_e( 'Kildespråk', 'q-tale-tts' ); ?></th><td><?php self::render_field( array( 'key' => 'source_language' ) ); ?></td></tr>
+							<tr><th><?php esc_html_e( 'Velg din player', 'q-tale-tts' ); ?></th><td><?php self::render_field( array( 'key' => 'default_design_public_id' ) ); ?></td></tr>
 						</tbody></table>
 					</div>
 
 					<div id="qtale-standard-section" style="<?php echo esc_attr( ! $using_egen ? '' : 'display:none;' ); ?>">
 						<table class="form-table"><tbody>
-							<tr><th><?php esc_html_e( 'Kildespråk', 'qtale-tts' ); ?></th><td><?php self::render_field( array( 'key' => 'source_language' ) ); ?></td></tr>
-							<tr><th><?php esc_html_e( 'Player-design', 'qtale-tts' ); ?></th><td><?php self::render_field( array( 'key' => 'default_design' ) ); ?></td></tr>
-							<tr><th><?php esc_html_e( 'Tema', 'qtale-tts' ); ?></th><td><?php self::render_field( array( 'key' => 'default_theme' ) ); ?></td></tr>
+							<tr><th><?php esc_html_e( 'Kildespråk', 'q-tale-tts' ); ?></th><td><?php self::render_field( array( 'key' => 'source_language' ) ); ?></td></tr>
+							<tr><th><?php esc_html_e( 'Player-design', 'q-tale-tts' ); ?></th><td><?php self::render_field( array( 'key' => 'default_design' ) ); ?></td></tr>
+							<tr><th><?php esc_html_e( 'Tema', 'q-tale-tts' ); ?></th><td><?php self::render_field( array( 'key' => 'default_theme' ) ); ?></td></tr>
 						</tbody></table>
 					</div>
-
-					<script>
-					(function(){
-						const radios = document.querySelectorAll('input[name="qtale_player_source"]');
-						const egenSec = document.getElementById('qtale-egen-section');
-						const stdSec  = document.getElementById('qtale-standard-section');
-						const designSelect = document.querySelector('select[name="qtale_tts_settings[default_design_public_id]"]');
-						radios.forEach(r => r.addEventListener('change', () => {
-							const useEgen = r.value === 'egen' && r.checked;
-							if (useEgen) {
-								egenSec.style.display = '';
-								stdSec.style.display = 'none';
-								// Visual toggle background
-								radios.forEach(rr => {
-									rr.parentElement.style.background = rr.value === 'egen' ? '#fff' : 'transparent';
-									rr.parentElement.style.color      = rr.value === 'egen' ? '#E85124' : '#64748b';
-									rr.parentElement.style.boxShadow  = rr.value === 'egen' ? '0 1px 3px rgba(0,0,0,.08)' : 'none';
-								});
-							} else if (r.value === 'standard' && r.checked) {
-								egenSec.style.display = 'none';
-								stdSec.style.display = '';
-								// Clear default_design_public_id when switching to standard
-								if (designSelect) designSelect.value = '';
-								radios.forEach(rr => {
-									rr.parentElement.style.background = rr.value === 'standard' ? '#fff' : 'transparent';
-									rr.parentElement.style.color      = rr.value === 'standard' ? '#E85124' : '#64748b';
-									rr.parentElement.style.boxShadow  = rr.value === 'standard' ? '0 1px 3px rgba(0,0,0,.08)' : 'none';
-								});
-							}
-						}));
-					})();
-					</script>
 				</div>
 
 				<div class="qtale-card">
-					<h2><span class="qt-dot"></span><?php esc_html_e( 'Atferd & restriksjoner', 'qtale-tts' ); ?></h2>
+					<h2><span class="qt-dot"></span><?php esc_html_e( 'Atferd & restriksjoner', 'q-tale-tts' ); ?></h2>
 					<?php do_settings_fields( 'qtale-tts', 'qtale_tts_behavior' ); ?>
 				</div>
 
-				<?php // v2.4.3 — Dual-Player Addon: 2 players (1 TTS + 1 utility-only) per artikkel.
-				// Addon-gating: kun synlig hvis kunde har dual_player-addon (settes av /api/v1/me).
-				$dual_addon_active = ! empty( $settings['dual_player_addon'] );
-				if ( $dual_addon_active ) :
+				<?php // Dual Player: 2 players (1 TTS + 1 utility-only) per article.
 					$dual_designs = class_exists( 'Qtale_TTS_Post_Meta' ) ? Qtale_TTS_Post_Meta::fetch_custom_designs() : array();
 					$dual_enabled = ! empty( $settings['dual_enabled'] ) ? 1 : 0;
 					$dual_slot1   = isset( $settings['dual_slot1_id'] ) ? $settings['dual_slot1_id'] : '';
@@ -836,207 +1060,78 @@ class Qtale_TTS_Settings {
 				<div class="qtale-card qtale-card-addon">
 					<h2 style="display:flex;align-items:center;gap:10px;">
 						<span class="qt-dot" style="background:linear-gradient(135deg,#A855F7,#EC4899);"></span>
-						<?php esc_html_e( 'Dual Player', 'qtale-tts' ); ?>
-						<span style="font-family:'Inter',sans-serif;font-size:10px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;padding:3px 9px;border-radius:99px;background:linear-gradient(135deg,#A855F7,#EC4899);color:#fff;box-shadow:0 2px 8px rgba(168,85,247,.35);"><span class="dashicons dashicons-star-filled" style="font-size:11px;width:11px;height:11px;vertical-align:text-bottom;"></span> <?php esc_html_e( 'Addon', 'qtale-tts' ); ?></span>
+						<?php esc_html_e( 'Dual Player', 'q-tale-tts' ); ?>
 					</h2>
 					<p style="font-size:13px;color:#475569;margin:0 0 14px;">
-						<?php esc_html_e( 'Vis 2 playere på artiklene dine: én TTS-player (med play-knapp) + én utility-only player (kun Print/PDF/Skrift/Del). Validering håndhever at nøyaktig én av de to har play-knapp.', 'qtale-tts' ); ?>
+						<?php esc_html_e( 'Vis 2 playere på artiklene dine: én TTS-player (med play-knapp) + én utility-only player (kun Print/PDF/Skrift/Del). Validering håndhever at nøyaktig én av de to har play-knapp.', 'q-tale-tts' ); ?>
 					</p>
 					<table class="form-table" role="presentation"><tbody>
-						<tr><th><label for="qtale_dual_enabled"><?php esc_html_e( 'Aktiver dual-player', 'qtale-tts' ); ?></label></th>
+						<tr><th><label for="qtale_dual_enabled"><?php esc_html_e( 'Aktiver dual-player', 'q-tale-tts' ); ?></label></th>
 							<td><label><input type="checkbox" id="qtale_dual_enabled" name="<?php echo esc_attr( Qtale_TTS::OPTION_KEY ); ?>[dual_enabled]" value="1" <?php checked( $dual_enabled, 1 ); ?>>
-								<?php esc_html_e( 'Auto-inject begge playerne over/under artikkel-innholdet.', 'qtale-tts' ); ?></label></td></tr>
-						<tr><th><label for="qtale_dual_slot1"><?php esc_html_e( 'Slot 1 (player)', 'qtale-tts' ); ?></label></th>
+								<?php esc_html_e( 'Auto-inject begge playerne over/under artikkel-innholdet.', 'q-tale-tts' ); ?></label></td></tr>
+						<tr><th><label for="qtale_dual_slot1"><?php esc_html_e( 'Slot 1 (player)', 'q-tale-tts' ); ?></label></th>
 							<td><select id="qtale_dual_slot1" name="<?php echo esc_attr( Qtale_TTS::OPTION_KEY ); ?>[dual_slot1_id]" style="min-width:280px;">
-								<option value=""><?php esc_html_e( '— Velg design —', 'qtale-tts' ); ?></option>
+								<option value=""><?php esc_html_e( '— Velg design —', 'q-tale-tts' ); ?></option>
 								<?php foreach ( $dual_designs as $d ) : $util = ( isset( $d['play_shape'] ) && $d['play_shape'] === 'none' ); ?>
 									<option value="<?php echo esc_attr( $d['public_id'] ); ?>" <?php selected( $dual_slot1, $d['public_id'] ); ?>>
-										<?php echo esc_html( $d['name'] ); ?> · <?php echo $util ? esc_html__( 'Utility', 'qtale-tts' ) : esc_html__( 'TTS', 'qtale-tts' ); ?>
+										<?php echo esc_html( $d['name'] ); ?> · <?php echo $util ? esc_html__( 'Utility', 'q-tale-tts' ) : esc_html__( 'TTS', 'q-tale-tts' ); ?>
 									</option>
 								<?php endforeach; ?>
 							</select></td></tr>
-						<tr><th><label for="qtale_dual_slot2"><?php esc_html_e( 'Slot 2 (player)', 'qtale-tts' ); ?></label></th>
+						<tr><th><label for="qtale_dual_slot2"><?php esc_html_e( 'Slot 2 (player)', 'q-tale-tts' ); ?></label></th>
 							<td><select id="qtale_dual_slot2" name="<?php echo esc_attr( Qtale_TTS::OPTION_KEY ); ?>[dual_slot2_id]" style="min-width:280px;">
-								<option value=""><?php esc_html_e( '— Velg design —', 'qtale-tts' ); ?></option>
+								<option value=""><?php esc_html_e( '— Velg design —', 'q-tale-tts' ); ?></option>
 								<?php foreach ( $dual_designs as $d ) : $util = ( isset( $d['play_shape'] ) && $d['play_shape'] === 'none' ); ?>
 									<option value="<?php echo esc_attr( $d['public_id'] ); ?>" <?php selected( $dual_slot2, $d['public_id'] ); ?>>
-										<?php echo esc_html( $d['name'] ); ?> · <?php echo $util ? esc_html__( 'Utility', 'qtale-tts' ) : esc_html__( 'TTS', 'qtale-tts' ); ?>
+										<?php echo esc_html( $d['name'] ); ?> · <?php echo $util ? esc_html__( 'Utility', 'q-tale-tts' ) : esc_html__( 'TTS', 'q-tale-tts' ); ?>
 									</option>
 								<?php endforeach; ?>
 							</select>
 							<p class="description" style="font-size:12px;color:#7c3aed;margin-top:6px;">
-								<strong><span class="dashicons dashicons-warning" style="font-size:14px;width:14px;height:14px;vertical-align:text-bottom;"></span> <?php esc_html_e( 'Validering:', 'qtale-tts' ); ?></strong>
-								<?php esc_html_e( 'Nøyaktig ÉN må være TTS (med play-knapp), den andre må være Utility-only (play_shape="Ingen" i Designeren). Ugyldig kombinasjon = fallback til single-player.', 'qtale-tts' ); ?>
+								<strong><span class="dashicons dashicons-warning" style="font-size:14px;width:14px;height:14px;vertical-align:text-bottom;"></span> <?php esc_html_e( 'Validering:', 'q-tale-tts' ); ?></strong>
+								<?php esc_html_e( 'Nøyaktig ÉN må være TTS (med play-knapp), den andre må være Utility-only (play_shape="Ingen" i Designeren). Ugyldig kombinasjon = fallback til single-player.', 'q-tale-tts' ); ?>
 							</p></td></tr>
-						<tr><th><?php esc_html_e( 'Plassering', 'qtale-tts' ); ?></th>
+						<tr><th><?php esc_html_e( 'Plassering', 'q-tale-tts' ); ?></th>
 							<td>
 								<label style="margin-right:18px;"><input type="radio" name="<?php echo esc_attr( Qtale_TTS::OPTION_KEY ); ?>[dual_layout]" value="vertical" <?php checked( $dual_layout, 'vertical' ); ?>>
-									<?php esc_html_e( 'Vertikal (stablet — over hverandre)', 'qtale-tts' ); ?></label>
+									<?php esc_html_e( 'Vertikal (stablet — over hverandre)', 'q-tale-tts' ); ?></label>
 								<label><input type="radio" name="<?php echo esc_attr( Qtale_TTS::OPTION_KEY ); ?>[dual_layout]" value="horizontal" <?php checked( $dual_layout, 'horizontal' ); ?>>
-									<?php esc_html_e( 'Horisontal (etter hverandre — side om side)', 'qtale-tts' ); ?></label>
-								<p class="description"><?php esc_html_e( 'Rekkefølge styres av Slot 1 → Slot 2. Bytt slot for å endre rekkefølge.', 'qtale-tts' ); ?></p></td></tr>
-						<tr><th><label for="qtale_dual_gap"><?php esc_html_e( 'Mellomrom (gap)', 'qtale-tts' ); ?></label></th>
+									<?php esc_html_e( 'Horisontal (etter hverandre — side om side)', 'q-tale-tts' ); ?></label>
+								<p class="description"><?php esc_html_e( 'Rekkefølge styres av Slot 1 → Slot 2. Bytt slot for å endre rekkefølge.', 'q-tale-tts' ); ?></p></td></tr>
+						<tr><th><label for="qtale_dual_gap"><?php esc_html_e( 'Mellomrom (gap)', 'q-tale-tts' ); ?></label></th>
 							<td><input type="number" id="qtale_dual_gap" name="<?php echo esc_attr( Qtale_TTS::OPTION_KEY ); ?>[dual_gap]" value="<?php echo esc_attr( $dual_gap ); ?>" min="0" max="64" step="1" style="width:80px;"> px
-								<p class="description"><?php esc_html_e( 'Mellomrom mellom de to playerne (0–64 px).', 'qtale-tts' ); ?></p></td></tr>
+								<p class="description"><?php esc_html_e( 'Mellomrom mellom de to playerne (0–64 px).', 'q-tale-tts' ); ?></p></td></tr>
 					</tbody></table>
 				</div>
-				<style>
-					.qtale-card-addon{
-						position:relative;
-						background:linear-gradient(135deg, rgba(168,85,247,.04), rgba(236,72,153,.02));
-						border:1px solid rgba(168,85,247,.32);
-						box-shadow:0 0 16px rgba(168,85,247,.08);
-					}
-					.qtale-card-addon::before{
-						content:'';position:absolute;top:0;left:0;right:0;height:2px;
-						background:linear-gradient(90deg,transparent 0,#A855F7 30%,#EC4899 50%,#A855F7 70%,transparent 100%);
-					}
-				</style>
-				<?php endif; // /dual_addon_active ?>
 
-				<?php submit_button( __( 'Lagre innstillinger', 'qtale-tts' ) ); ?>
+				<?php submit_button( __( 'Lagre innstillinger', 'q-tale-tts' ) ); ?>
 			</form>
 
 			<div class="qtale-card" id="qtale-queue-card">
-				<h2><span class="qt-dot"></span><?php esc_html_e( 'Lyd-generering', 'qtale-tts' ); ?></h2>
+				<h2><span class="qt-dot"></span><?php esc_html_e( 'Lyd-generering', 'q-tale-tts' ); ?></h2>
 				<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0;">
-					<button type="button" class="button" id="qtale-flush-queue-btn"><?php esc_html_e( 'Stopp & tøm generering-kø', 'qtale-tts' ); ?></button>
-					<span style="font-size:12px;color:#64748b;flex:1 1 240px;"><?php esc_html_e( 'Fjerner alle planlagte (kø-lagte) lyd-genereringer. Påvirker ikke nye artikler; de genereres ved publisering.', 'qtale-tts' ); ?></span>
+					<button type="button" class="button" id="qtale-flush-queue-btn"><?php esc_html_e( 'Stopp & tøm generering-kø', 'q-tale-tts' ); ?></button>
+					<span style="font-size:12px;color:#64748b;flex:1 1 240px;"><?php esc_html_e( 'Fjerner alle planlagte (kø-lagte) lyd-genereringer. Påvirker ikke nye artikler; de genereres ved publisering.', 'q-tale-tts' ); ?></span>
 					<span id="qtale-flush-queue-result" style="font-size:13px;font-weight:600;"></span>
-				</div>
-				<script>
-				(function(){
-					var btn = document.getElementById('qtale-flush-queue-btn');
-					if (!btn) return;
-					var out = document.getElementById('qtale-flush-queue-result');
-					btn.addEventListener('click', function(){
-						btn.disabled = true;
-						var orig = btn.textContent;
-						btn.textContent = '<?php echo esc_js( __( 'Tømmer …', 'qtale-tts' ) ); ?>';
-						if (out) out.textContent = '';
-						var fd = new FormData();
-						fd.append('action', 'qtale_tts_flush_queue');
-						fd.append('_wpnonce', '<?php echo esc_js( wp_create_nonce( 'qtale_tts_flush_queue' ) ); ?>');
-						fetch(ajaxurl, { method: 'POST', credentials: 'same-origin', body: fd })
-							.then(function(r){ return r.json(); })
-							.then(function(j){
-								btn.disabled = false; btn.textContent = orig;
-								if (!out) return;
-								if (j && j.success && j.data) { out.style.color = '#0a7f3a'; out.textContent = j.data.message; }
-								else { out.style.color = '#b91c1c'; out.textContent = (j && j.data && j.data.message) ? j.data.message : '<?php echo esc_js( __( 'Feilet', 'qtale-tts' ) ); ?>'; }
-							})
-							.catch(function(e){ btn.disabled = false; btn.textContent = orig; if (out){ out.style.color = '#b91c1c'; out.textContent = e.message; } });
-					});
-				})();
-				</script>
-			</div>
+				</div>			</div>
 
 			<div class="qtale-card">
-				<h2><span class="qt-dot"></span><?php esc_html_e( 'Shortcode-attributter', 'qtale-tts' ); ?></h2>
+				<h2><span class="qt-dot"></span><?php esc_html_e( 'Shortcode-attributter', 'q-tale-tts' ); ?></h2>
 				<table class="qtale-shortcode-table">
-					<thead><tr><th><?php esc_html_e( 'Attributt', 'qtale-tts' ); ?></th><th><?php esc_html_e( 'Beskrivelse', 'qtale-tts' ); ?></th><th><?php esc_html_e( 'Standard', 'qtale-tts' ); ?></th></tr></thead>
+					<thead><tr><th><?php esc_html_e( 'Attributt', 'q-tale-tts' ); ?></th><th><?php esc_html_e( 'Beskrivelse', 'q-tale-tts' ); ?></th><th><?php esc_html_e( 'Standard', 'q-tale-tts' ); ?></th></tr></thead>
 					<tbody>
-						<tr><td><code>design</code></td><td><?php esc_html_e( 'odin, tor, frigg, baldr, idunn, beaivi … (13 totalt — tilgjengelige avhenger av pakke)', 'qtale-tts' ); ?></td><td>odin</td></tr>
-						<tr><td><code>voice</code></td><td><?php esc_html_e( 'Voice-ID fra Q-Tale (overstyrer standard)', 'qtale-tts' ); ?></td><td>—</td></tr>
+						<tr><td><code>design</code></td><td><?php esc_html_e( 'odin, tor, frigg, baldr, idunn, beaivi … (13 totalt)', 'q-tale-tts' ); ?></td><td>odin</td></tr>
+						<tr><td><code>voice</code></td><td><?php esc_html_e( 'Voice-ID fra Q-Tale (overstyrer standard)', 'q-tale-tts' ); ?></td><td>—</td></tr>
 						<tr><td><code>theme</code></td><td>auto / dark / light</td><td>auto</td></tr>
 						<tr><td><code>speed</code></td><td>0.5–2.0</td><td>1.0</td></tr>
-						<tr><td><code>text</code></td><td><?php esc_html_e( 'Tekst inline (alternativ til shortcode-innhold)', 'qtale-tts' ); ?></td><td>—</td></tr>
+						<tr><td><code>text</code></td><td><?php esc_html_e( 'Tekst inline (alternativ til shortcode-innhold)', 'q-tale-tts' ); ?></td><td>—</td></tr>
 					</tbody>
 				</table>
 				<p style="margin:14px 0 0;font-size:12px;color:#64748b;">
-					<?php esc_html_e( 'Trenger du flere designs eller stemmer? Oppgrader pakken på ', 'qtale-tts' ); ?>
+					<?php esc_html_e( 'Flere stemmer, språk og større kvote administreres på ', 'q-tale-tts' ); ?>
 					<a href="https://app.qtale.no/" target="_blank" rel="noopener">app.qtale.no</a>.
 				</p>
 			</div>
-			<script>
-			(function(){
-				// ── Refresh designs button ──
-				const rBtn = document.getElementById('qtale-refresh-designs');
-				if (rBtn) {
-					rBtn.addEventListener('click', async () => {
-						const status = document.getElementById('qtale-refresh-status');
-						const list   = document.getElementById('qtale-designs-list');
-						rBtn.disabled = true;
-						status.textContent = '<?php echo esc_js( __( 'Henter…', 'qtale-tts' ) ); ?>';
-						status.style.color = '#64748b';
-						try {
-							const fd = new FormData();
-							fd.append('action', 'qtale_tts_refresh_designs');
-							fd.append('_wpnonce', '<?php echo esc_js( wp_create_nonce( 'qtale_tts_refresh_designs' ) ); ?>');
-							const r = await fetch(ajaxurl, { method: 'POST', body: fd, credentials: 'same-origin' });
-							const j = await r.json();
-							if (j.success) {
-								status.textContent = j.data.diag || (j.data.count + ' <?php echo esc_js( __( 'designs hentet', 'qtale-tts' ) ); ?>');
-								status.style.color = (j.data.verify_count === j.data.count) ? '#0a7f3a' : '#dc2626';
-								if (j.data.verify_count === j.data.count) {
-									setTimeout(() => location.reload(), 1200);
-								}
-							} else {
-								status.textContent = (j.data && j.data.message) ? j.data.message : '<?php echo esc_js( __( 'Feilet', 'qtale-tts' ) ); ?>';
-								status.style.color = '#b40000';
-							}
-						} catch (e) {
-							status.textContent = e.message;
-							status.style.color = '#b40000';
-						} finally {
-							rBtn.disabled = false;
-						}
-					});
-				}
-				// ── Click shortcode → copy to clipboard ──
-				document.querySelectorAll('[data-copy]').forEach(el => {
-					el.addEventListener('click', async () => {
-						const txt = el.getAttribute('data-copy');
-						try { await navigator.clipboard.writeText(txt); } catch(e){
-							const ta = document.createElement('textarea'); ta.value = txt;
-							document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
-						}
-						const orig = el.style.background;
-						el.style.background = '#22c55e';
-						setTimeout(() => { el.style.background = orig; }, 400);
-					});
-				});
-				// ── Test API key button ──
-				const btn = document.getElementById('qtale-test-key');
-				if (!btn) return;
-				btn.addEventListener('click', async () => {
-					const res = document.getElementById('qtale-test-result');
-					res.textContent = '<?php echo esc_js( __( 'Tester…', 'qtale-tts' ) ); ?>';
-					try {
-						const fd = new FormData();
-						fd.append('action', 'qtale_tts_test_key');
-						fd.append('_wpnonce', '<?php echo esc_js( wp_create_nonce( 'qtale_tts_test_key' ) ); ?>');
-						fd.append('key', document.getElementById('qtale-api-key').value);
-						const r = await fetch(ajaxurl, { method: 'POST', body: fd, credentials: 'same-origin' });
-						const j = await r.json();
-						if (j.success) {
-							const d = j.data;
-							res.textContent = '';
-							const strong = document.createElement('strong');
-							strong.textContent = d.tier_label || '';
-							const small = document.createElement('small');
-							small.textContent = '<?php echo esc_js( __( 'Last siden på nytt for å se oppdatert design-utvalg.', 'qtale-tts' ) ); ?>';
-							res.append(
-								'<?php echo esc_js( __( 'Verifisert — ', 'qtale-tts' ) ); ?>',
-								strong,
-								' · ' + d.allowed_count + ' / ' + d.total_designs + '<?php echo esc_js( __( ' designs', 'qtale-tts' ) ); ?>'
-									+ ' · ' + (d.voice_count || 0) + '<?php echo esc_js( __( ' stemmer', 'qtale-tts' ) ); ?>',
-								document.createElement('br'),
-								small
-							);
-							res.style.color = '#0a7f3a';
-						} else {
-							res.textContent = (j.data && j.data.message) ? j.data.message : '<?php echo esc_js( __( 'Feilet', 'qtale-tts' ) ); ?>';
-							res.style.color = '#b40000';
-						}
-					} catch (e) {
-						res.textContent = e.message;
-						res.style.color = '#b40000';
-					}
-				});
-			})();
-			</script>
-
 			<?php
 			// Cloud storage: the customer configures their own FTP/S3 backend for cold-tier MP3s.
 			// All API calls go through admin-ajax (qtale_tts_cs_*) so neither the API key nor the
@@ -1044,71 +1139,71 @@ class Qtale_TTS_Settings {
 			$has_key = ! empty( $settings['api_key'] );
 			?>
 			<div class="qtale-card" style="margin-top:24px;">
-				<h2><span class="qt-dot" style="background:#60a5fa;"></span><?php esc_html_e( 'Cloud Storage (offload eldre lyd-filer)', 'qtale-tts' ); ?></h2>
+				<h2><span class="qt-dot" style="background:#60a5fa;"></span><?php esc_html_e( 'Cloud Storage (offload eldre lyd-filer)', 'q-tale-tts' ); ?></h2>
 				<p style="font-size:13px;color:#475569;margin:0 0 14px 0;">
-					<?php esc_html_e( 'Flytt eldre MP3-filer (norske stemmer Finn/Pernille) til din egen FTP eller Amazon S3-bucket. Frigjør Q-Tale-kvoten din, gir deg full kontroll over arkivet. Aktiveres automatisk daglig.', 'qtale-tts' ); ?>
+					<?php esc_html_e( 'Flytt eldre MP3-filer (norske stemmer Finn/Pernille) til din egen FTP eller Amazon S3-bucket. Frigjør Q-Tale-kvoten din, gir deg full kontroll over arkivet. Aktiveres automatisk daglig.', 'q-tale-tts' ); ?>
 				</p>
 				<div id="qtale-cs-status" style="margin-bottom:12px;"></div>
 
 				<table class="form-table" style="margin:0;">
 					<tr>
-						<th scope="row"><label for="qtale-cs-backend"><?php esc_html_e( 'Backend', 'qtale-tts' ); ?></label></th>
+						<th scope="row"><label for="qtale-cs-backend"><?php esc_html_e( 'Backend', 'q-tale-tts' ); ?></label></th>
 						<td>
 							<select id="qtale-cs-backend" style="min-width:180px;">
-								<option value=""><?php esc_html_e( '— deaktivert —', 'qtale-tts' ); ?></option>
-								<option value="ftp"><?php esc_html_e( 'FTP', 'qtale-tts' ); ?></option>
-								<option value="sftp"><?php esc_html_e( 'SFTP (SSH)', 'qtale-tts' ); ?></option>
-								<option value="s3"><?php esc_html_e( 'Amazon S3', 'qtale-tts' ); ?></option>
-								<option value="wasabi"><?php esc_html_e( 'Wasabi (S3-kompatibel)', 'qtale-tts' ); ?></option>
-								<option value="r2"><?php esc_html_e( 'Cloudflare R2 (S3-kompatibel)', 'qtale-tts' ); ?></option>
-								<option value="b2"><?php esc_html_e( 'Backblaze B2 (S3-kompatibel)', 'qtale-tts' ); ?></option>
+								<option value=""><?php esc_html_e( '— deaktivert —', 'q-tale-tts' ); ?></option>
+								<option value="ftp"><?php esc_html_e( 'FTP', 'q-tale-tts' ); ?></option>
+								<option value="sftp"><?php esc_html_e( 'SFTP (SSH)', 'q-tale-tts' ); ?></option>
+								<option value="s3"><?php esc_html_e( 'Amazon S3', 'q-tale-tts' ); ?></option>
+								<option value="wasabi"><?php esc_html_e( 'Wasabi (S3-kompatibel)', 'q-tale-tts' ); ?></option>
+								<option value="r2"><?php esc_html_e( 'Cloudflare R2 (S3-kompatibel)', 'q-tale-tts' ); ?></option>
+								<option value="b2"><?php esc_html_e( 'Backblaze B2 (S3-kompatibel)', 'q-tale-tts' ); ?></option>
 							</select>
 						</td>
 					</tr>
 					<tr>
-						<th scope="row"><label for="qtale-cs-age"><?php esc_html_e( 'Flytt filer eldre enn (dager)', 'qtale-tts' ); ?></label></th>
+						<th scope="row"><label for="qtale-cs-age"><?php esc_html_e( 'Flytt filer eldre enn (dager)', 'q-tale-tts' ); ?></label></th>
 						<td>
 							<input type="number" id="qtale-cs-age" min="1" max="3650" value="30" style="width:90px;">
-							<p class="description"><?php esc_html_e( 'Anbefalt: 30 dager. Nyere filer ligger fortsatt på Q-Tales infrastruktur.', 'qtale-tts' ); ?></p>
+							<p class="description"><?php esc_html_e( 'Anbefalt: 30 dager. Nyere filer ligger fortsatt på Q-Tales infrastruktur.', 'q-tale-tts' ); ?></p>
 						</td>
 					</tr>
 					<tr>
-						<th scope="row"><label for="qtale-cs-urlbase"><?php esc_html_e( 'Offentlig URL-base', 'qtale-tts' ); ?></label></th>
+						<th scope="row"><label for="qtale-cs-urlbase"><?php esc_html_e( 'Offentlig URL-base', 'q-tale-tts' ); ?></label></th>
 						<td>
 							<input type="url" id="qtale-cs-urlbase" placeholder="https://dittsted.no/wp-content/uploads/qtale-mp3" style="width:520px;">
-							<p class="description"><?php esc_html_e( 'Hvor leserne henter filene. F.eks. https://dittsted.no/wp-content/uploads/qtale-mp3', 'qtale-tts' ); ?><br><?php esc_html_e( 'for FTP til WP-uploads-mappen.', 'qtale-tts' ); ?></p>
+							<p class="description"><?php esc_html_e( 'Hvor leserne henter filene. F.eks. https://dittsted.no/wp-content/uploads/qtale-mp3', 'q-tale-tts' ); ?><br><?php esc_html_e( 'for FTP til WP-uploads-mappen.', 'q-tale-tts' ); ?></p>
 						</td>
 					</tr>
 				</table>
 
 				<div id="qtale-cs-form-ftp" class="qtale-cs-form" hidden style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px 18px;margin:14px 0;">
 					<table class="form-table" style="margin:0;">
-						<tr><th><label><?php esc_html_e( 'Server (host)', 'qtale-tts' ); ?></label></th><td><input type="text" data-cs-creds="host" placeholder="ftp.dittsted.no" style="width:340px;"></td></tr>
-						<tr><th><label><?php esc_html_e( 'Port', 'qtale-tts' ); ?></label></th><td><input type="number" data-cs-creds="port" value="21" style="width:90px;"></td></tr>
-						<tr><th><label><?php esc_html_e( 'Brukernavn', 'qtale-tts' ); ?></label></th><td><input type="text" data-cs-creds="user" placeholder="ftp@dittsted.no" style="width:340px;" autocomplete="off"></td></tr>
-						<tr><th><label><?php esc_html_e( 'Passord', 'qtale-tts' ); ?></label></th><td><input type="password" data-cs-creds="pass" placeholder="••••••••" style="width:340px;" autocomplete="new-password"></td></tr>
-						<tr><th><label><?php esc_html_e( 'Base-mappe (valgfri)', 'qtale-tts' ); ?></label></th><td><input type="text" data-cs-creds="base_dir" placeholder="" style="width:340px;"><p class="description"><?php esc_html_e( 'Tom = rotmappe. Eks: "audio" eller "wp-content/uploads/qtale-mp3"', 'qtale-tts' ); ?></p></td></tr>
+						<tr><th><label><?php esc_html_e( 'Server (host)', 'q-tale-tts' ); ?></label></th><td><input type="text" data-cs-creds="host" placeholder="ftp.dittsted.no" style="width:340px;"></td></tr>
+						<tr><th><label><?php esc_html_e( 'Port', 'q-tale-tts' ); ?></label></th><td><input type="number" data-cs-creds="port" value="21" style="width:90px;"></td></tr>
+						<tr><th><label><?php esc_html_e( 'Brukernavn', 'q-tale-tts' ); ?></label></th><td><input type="text" data-cs-creds="user" placeholder="ftp@dittsted.no" style="width:340px;" autocomplete="off"></td></tr>
+						<tr><th><label><?php esc_html_e( 'Passord', 'q-tale-tts' ); ?></label></th><td><input type="password" data-cs-creds="pass" placeholder="••••••••" style="width:340px;" autocomplete="new-password"></td></tr>
+						<tr><th><label><?php esc_html_e( 'Base-mappe (valgfri)', 'q-tale-tts' ); ?></label></th><td><input type="text" data-cs-creds="base_dir" placeholder="" style="width:340px;"><p class="description"><?php esc_html_e( 'Tom = rotmappe. Eks: "audio" eller "wp-content/uploads/qtale-mp3"', 'q-tale-tts' ); ?></p></td></tr>
 					</table>
 				</div>
 
 				<div id="qtale-cs-form-sftp" class="qtale-cs-form" hidden style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px 18px;margin:14px 0;">
 					<table class="form-table" style="margin:0;">
-						<tr><th><label><?php esc_html_e( 'Server (host)', 'qtale-tts' ); ?></label></th><td><input type="text" data-cs-creds="host" placeholder="ssh.dittsted.no" style="width:340px;"></td></tr>
-						<tr><th><label><?php esc_html_e( 'Port', 'qtale-tts' ); ?></label></th><td><input type="number" data-cs-creds="port" value="22" style="width:90px;"></td></tr>
-						<tr><th><label><?php esc_html_e( 'Brukernavn', 'qtale-tts' ); ?></label></th><td><input type="text" data-cs-creds="user" style="width:340px;" autocomplete="off"></td></tr>
-						<tr><th><label><?php esc_html_e( 'Passord', 'qtale-tts' ); ?></label></th><td><input type="password" data-cs-creds="pass" placeholder="•••••••• (tom hvis SSH-nøkkel)" style="width:340px;" autocomplete="new-password"></td></tr>
-						<tr><th><label><?php esc_html_e( 'Base-mappe', 'qtale-tts' ); ?></label></th><td><input type="text" data-cs-creds="base_dir" placeholder="/home/user/audio" style="width:340px;"></td></tr>
+						<tr><th><label><?php esc_html_e( 'Server (host)', 'q-tale-tts' ); ?></label></th><td><input type="text" data-cs-creds="host" placeholder="ssh.dittsted.no" style="width:340px;"></td></tr>
+						<tr><th><label><?php esc_html_e( 'Port', 'q-tale-tts' ); ?></label></th><td><input type="number" data-cs-creds="port" value="22" style="width:90px;"></td></tr>
+						<tr><th><label><?php esc_html_e( 'Brukernavn', 'q-tale-tts' ); ?></label></th><td><input type="text" data-cs-creds="user" style="width:340px;" autocomplete="off"></td></tr>
+						<tr><th><label><?php esc_html_e( 'Passord', 'q-tale-tts' ); ?></label></th><td><input type="password" data-cs-creds="pass" placeholder="•••••••• (tom hvis SSH-nøkkel)" style="width:340px;" autocomplete="new-password"></td></tr>
+						<tr><th><label><?php esc_html_e( 'Base-mappe', 'q-tale-tts' ); ?></label></th><td><input type="text" data-cs-creds="base_dir" placeholder="/home/user/audio" style="width:340px;"></td></tr>
 					</table>
 				</div>
 
 				<div id="qtale-cs-form-s3" class="qtale-cs-form" hidden style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px 18px;margin:14px 0;">
 					<table class="form-table" style="margin:0;">
-						<tr><th><label><?php esc_html_e( 'Access Key ID', 'qtale-tts' ); ?></label></th><td><input type="text" data-cs-creds="access_key" placeholder="AKIA…" style="width:340px;" autocomplete="off"></td></tr>
-						<tr><th><label><?php esc_html_e( 'Secret Access Key', 'qtale-tts' ); ?></label></th><td><input type="password" data-cs-creds="secret_key" placeholder="••••••••" style="width:340px;" autocomplete="new-password"></td></tr>
-						<tr><th><label><?php esc_html_e( 'Bucket-navn', 'qtale-tts' ); ?></label></th><td><input type="text" data-cs-creds="bucket" placeholder="ditt-bucket-navn" style="width:340px;"></td></tr>
-						<tr><th><label><?php esc_html_e( 'Region', 'qtale-tts' ); ?></label></th><td>
+						<tr><th><label><?php esc_html_e( 'Access Key ID', 'q-tale-tts' ); ?></label></th><td><input type="text" data-cs-creds="access_key" placeholder="AKIA…" style="width:340px;" autocomplete="off"></td></tr>
+						<tr><th><label><?php esc_html_e( 'Secret Access Key', 'q-tale-tts' ); ?></label></th><td><input type="password" data-cs-creds="secret_key" placeholder="••••••••" style="width:340px;" autocomplete="new-password"></td></tr>
+						<tr><th><label><?php esc_html_e( 'Bucket-navn', 'q-tale-tts' ); ?></label></th><td><input type="text" data-cs-creds="bucket" placeholder="ditt-bucket-navn" style="width:340px;"></td></tr>
+						<tr><th><label><?php esc_html_e( 'Region', 'q-tale-tts' ); ?></label></th><td>
 							<select data-cs-creds="region" style="min-width:240px;" data-cs-default="s3">
-								<optgroup label="<?php esc_attr_e( 'EU (GDPR-vennlig)', 'qtale-tts' ); ?>">
+								<optgroup label="<?php esc_attr_e( 'EU (GDPR-vennlig)', 'q-tale-tts' ); ?>">
 									<option value="eu-central-1" selected>Europe (Frankfurt) — eu-central-1</option>
 									<option value="eu-west-1">Europe (Ireland) — eu-west-1</option>
 									<option value="eu-west-2">Europe (London) — eu-west-2</option>
@@ -1118,203 +1213,34 @@ class Qtale_TTS_Settings {
 									<option value="eu-south-2">Europe (Spain) — eu-south-2</option>
 									<option value="eu-central-2">Europe (Zurich) — eu-central-2</option>
 								</optgroup>
-								<optgroup label="<?php esc_attr_e( 'Andre regioner', 'qtale-tts' ); ?>">
+								<optgroup label="<?php esc_attr_e( 'Andre regioner', 'q-tale-tts' ); ?>">
 									<option value="us-east-1">US East (Virginia) — us-east-1</option>
 									<option value="us-west-2">US West (Oregon) — us-west-2</option>
 								</optgroup>
 							</select>
 						</td></tr>
-						<tr><th><label><?php esc_html_e( 'Key-prefix (valgfri)', 'qtale-tts' ); ?></label></th><td><input type="text" data-cs-creds="key_prefix" placeholder="qtale-mp3" style="width:340px;"><p class="description"><?php esc_html_e( 'Prefix for alle filer i bucket. Tom = rotnivå.', 'qtale-tts' ); ?></p></td></tr>
+						<tr><th><label><?php esc_html_e( 'Key-prefix (valgfri)', 'q-tale-tts' ); ?></label></th><td><input type="text" data-cs-creds="key_prefix" placeholder="qtale-mp3" style="width:340px;"><p class="description"><?php esc_html_e( 'Prefix for alle filer i bucket. Tom = rotnivå.', 'q-tale-tts' ); ?></p></td></tr>
 					</table>
 				</div>
 
 				<div id="qtale-cs-form-s3compat" class="qtale-cs-form" hidden style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px 18px;margin:14px 0;">
 					<table class="form-table" style="margin:0;">
-						<tr><th><label><?php esc_html_e( 'Access Key ID', 'qtale-tts' ); ?></label></th><td><input type="text" data-cs-creds="access_key" style="width:340px;" autocomplete="off"></td></tr>
-						<tr><th><label><?php esc_html_e( 'Secret Access Key', 'qtale-tts' ); ?></label></th><td><input type="password" data-cs-creds="secret_key" style="width:340px;" autocomplete="new-password"></td></tr>
-						<tr><th><label><?php esc_html_e( 'Bucket-navn', 'qtale-tts' ); ?></label></th><td><input type="text" data-cs-creds="bucket" style="width:340px;"></td></tr>
-						<tr><th><label><?php esc_html_e( 'Endpoint URL', 'qtale-tts' ); ?></label></th><td><input type="url" data-cs-creds="endpoint_url" placeholder="https://s3.eu-central-1.wasabisys.com" style="width:520px;"><p class="description"><?php esc_html_e( 'Wasabi: s3.[region].wasabisys.com · R2: [account-id].r2.cloudflarestorage.com · B2: s3.[region].backblazeb2.com', 'qtale-tts' ); ?></p></td></tr>
-						<tr><th><label><?php esc_html_e( 'Region', 'qtale-tts' ); ?></label></th><td><input type="text" data-cs-creds="region" value="eu-central-1" style="width:200px;"></td></tr>
-						<tr><th><label><?php esc_html_e( 'Key-prefix (valgfri)', 'qtale-tts' ); ?></label></th><td><input type="text" data-cs-creds="key_prefix" placeholder="qtale-mp3" style="width:340px;"></td></tr>
+						<tr><th><label><?php esc_html_e( 'Access Key ID', 'q-tale-tts' ); ?></label></th><td><input type="text" data-cs-creds="access_key" style="width:340px;" autocomplete="off"></td></tr>
+						<tr><th><label><?php esc_html_e( 'Secret Access Key', 'q-tale-tts' ); ?></label></th><td><input type="password" data-cs-creds="secret_key" style="width:340px;" autocomplete="new-password"></td></tr>
+						<tr><th><label><?php esc_html_e( 'Bucket-navn', 'q-tale-tts' ); ?></label></th><td><input type="text" data-cs-creds="bucket" style="width:340px;"></td></tr>
+						<tr><th><label><?php esc_html_e( 'Endpoint URL', 'q-tale-tts' ); ?></label></th><td><input type="url" data-cs-creds="endpoint_url" placeholder="https://s3.eu-central-1.wasabisys.com" style="width:520px;"><p class="description"><?php esc_html_e( 'Wasabi: s3.[region].wasabisys.com · R2: [account-id].r2.cloudflarestorage.com · B2: s3.[region].backblazeb2.com', 'q-tale-tts' ); ?></p></td></tr>
+						<tr><th><label><?php esc_html_e( 'Region', 'q-tale-tts' ); ?></label></th><td><input type="text" data-cs-creds="region" value="eu-central-1" style="width:200px;"></td></tr>
+						<tr><th><label><?php esc_html_e( 'Key-prefix (valgfri)', 'q-tale-tts' ); ?></label></th><td><input type="text" data-cs-creds="key_prefix" placeholder="qtale-mp3" style="width:340px;"></td></tr>
 					</table>
 				</div>
 
 				<div style="display:flex;gap:10px;margin-top:14px;align-items:center;flex-wrap:wrap;">
-					<button type="button" class="button" id="qtale-cs-test"><?php esc_html_e( 'Test tilkobling', 'qtale-tts' ); ?></button>
-					<button type="button" class="button button-primary" id="qtale-cs-save"><?php esc_html_e( 'Lagre konfigurasjon', 'qtale-tts' ); ?></button>
-					<button type="button" class="button" id="qtale-cs-delete" style="color:#b91c1c;"><?php esc_html_e( 'Slett (deaktiver)', 'qtale-tts' ); ?></button>
+					<button type="button" class="button" id="qtale-cs-test"><?php esc_html_e( 'Test tilkobling', 'q-tale-tts' ); ?></button>
+					<button type="button" class="button button-primary" id="qtale-cs-save"><?php esc_html_e( 'Lagre konfigurasjon', 'q-tale-tts' ); ?></button>
+					<button type="button" class="button" id="qtale-cs-delete" style="color:#b91c1c;"><?php esc_html_e( 'Slett (deaktiver)', 'q-tale-tts' ); ?></button>
 					<span id="qtale-cs-msg" style="font-size:13px;font-weight:700;"></span>
 				</div>
 			</div>
-
-			<script>
-			(function(){
-				const NONCE   = '<?php echo esc_js( wp_create_nonce( 'qtale_tts_cloud_storage' ) ); ?>';
-				const HAS_KEY = <?php echo esc_js( $has_key ? 'true' : 'false' ); ?>;
-				const STATUS_DIV = document.getElementById('qtale-cs-status');
-				const BACKEND_SEL = document.getElementById('qtale-cs-backend');
-				const AGE_INP   = document.getElementById('qtale-cs-age');
-				const URL_INP   = document.getElementById('qtale-cs-urlbase');
-				const MSG       = document.getElementById('qtale-cs-msg');
-				const FORMS = {
-					ftp: document.getElementById('qtale-cs-form-ftp'),
-					sftp: document.getElementById('qtale-cs-form-sftp'),
-					s3: document.getElementById('qtale-cs-form-s3'),
-					wasabi: document.getElementById('qtale-cs-form-s3compat'),
-					r2: document.getElementById('qtale-cs-form-s3compat'),
-					b2: document.getElementById('qtale-cs-form-s3compat'),
-				};
-				function showForm(type){
-					Object.entries(FORMS).forEach(([t,el])=>{ if(el) el.hidden = (t !== type) && !(el === FORMS[type]); });
-					// Shared s3compat container is used for wasabi/r2/b2
-					const compat = document.getElementById('qtale-cs-form-s3compat');
-					if (compat) compat.hidden = !(type === 'wasabi' || type === 'r2' || type === 'b2');
-					if (FORMS.s3) FORMS.s3.hidden = (type !== 's3');
-					if (FORMS.ftp) FORMS.ftp.hidden = (type !== 'ftp');
-					if (FORMS.sftp) FORMS.sftp.hidden = (type !== 'sftp');
-				}
-				BACKEND_SEL.addEventListener('change', ()=> showForm(BACKEND_SEL.value));
-				function gather(){
-					const type = BACKEND_SEL.value;
-					if (!type) return null;
-					let panel = FORMS[type];
-					if (type === 'wasabi' || type === 'r2' || type === 'b2') {
-						panel = document.getElementById('qtale-cs-form-s3compat');
-					}
-					const creds = {};
-					if (panel) {
-						panel.querySelectorAll('[data-cs-creds]').forEach(el => {
-							const k = el.getAttribute('data-cs-creds');
-							const v = (el.value || '').trim();
-							if (v) creds[k] = v;
-						});
-					}
-					return {
-						backend_type: type,
-						age_threshold_days: parseInt(AGE_INP.value, 10) || 30,
-						url_base: URL_INP.value.trim(),
-						creds: creds,
-					};
-				}
-				// All calls go to admin-ajax; the server adds the API key and talks to Q-Tale.
-				async function apiCall(action, fields){
-					const fd = new FormData();
-					fd.append('action', action);
-					fd.append('nonce', NONCE);
-					if (fields) {
-						Object.entries(fields).forEach(([k, v]) => {
-							if (v && typeof v === 'object') {
-								Object.entries(v).forEach(([ck, cv]) => fd.append(k + '[' + ck + ']', cv));
-							} else if (v !== undefined && v !== null) {
-								fd.append(k, v);
-							}
-						});
-					}
-					let j = null;
-					try {
-						const r = await fetch(ajaxurl, { method: 'POST', credentials: 'same-origin', body: fd });
-						j = await r.json();
-					} catch (e) {
-						return { ok: false, body: { message: e.message } };
-					}
-					if (j && j.success) return { ok: true, body: j.data || {} };
-					return { ok: false, body: (j && j.data) || { message: '<?php echo esc_js( __( 'Feilet', 'qtale-tts' ) ); ?>' } };
-				}
-				function setMsg(text, color){
-					MSG.textContent = text;
-					MSG.style.color = color || '#0a7f3a';
-				}
-				// parts: array of strings or { b: 'bold text' } — rendered with textContent only.
-				function showStatus(parts, css){
-					STATUS_DIV.textContent = '';
-					const box = document.createElement('div');
-					box.style.cssText = css;
-					parts.forEach(p => {
-						if (p && typeof p === 'object') {
-							const s = document.createElement('strong');
-							s.textContent = p.b;
-							box.appendChild(s);
-						} else {
-							box.appendChild(document.createTextNode(p));
-						}
-					});
-					STATUS_DIV.appendChild(box);
-				}
-				const CSS_ERR  = 'color:#b40000;font-size:13px;';
-				const CSS_WARN = 'background:#fef3c7;border:1px solid #fbbf24;border-radius:8px;padding:10px 14px;font-size:13px;color:#78350f;';
-				const CSS_OK   = 'background:#dcfce7;border:1px solid #4ade80;border-radius:8px;padding:10px 14px;font-size:13px;color:#14532d;';
-				async function loadCurrent(){
-					if (!HAS_KEY) {
-						showStatus(['<?php echo esc_js( __( 'Sett API-nøkkel og lagre først for å konfigurere cloud storage.', 'qtale-tts' ) ); ?>'], CSS_ERR);
-						return;
-					}
-					const res = await apiCall('qtale_tts_cs_load');
-					if (!res.ok) { showStatus([(res.body.message || res.body.error || '')], CSS_ERR); return; }
-					const configs = (res.body && res.body.configs) || [];
-					if (configs.length === 0) {
-						showStatus(['<?php echo esc_js( __( 'Ingen cloud storage konfigurert. Velg en backend nedenfor for å aktivere.', 'qtale-tts' ) ); ?>'], CSS_WARN);
-						return;
-					}
-					const c = configs[0];
-					const usedGB = ((c.bytes_used || 0) / 1e9).toFixed(2);
-					const parts = [
-						{ b: '<?php echo esc_js( __( 'Aktiv:', 'qtale-tts' ) ); ?>' }, ' ' + String(c.backend_type || '').toUpperCase(),
-						' · ', { b: usedGB + ' GB' }, ' <?php echo esc_js( __( 'lagret cold-tier', 'qtale-tts' ) ); ?>',
-						' · <?php echo esc_js( __( 'flytter filer eldre enn', 'qtale-tts' ) ); ?> ', { b: c.age_threshold_days + ' <?php echo esc_js( __( 'dager', 'qtale-tts' ) ); ?>' }
-					];
-					if (c.last_run_at) parts.push(' · <?php echo esc_js( __( 'sist kjørt', 'qtale-tts' ) ); ?>: ' + c.last_run_at);
-					showStatus(parts, CSS_OK);
-					// Pre-fill the form
-					BACKEND_SEL.value = c.backend_type;
-					AGE_INP.value = c.age_threshold_days;
-					URL_INP.value = c.url_base || '';
-					showForm(c.backend_type);
-					// Fill the non-sensitive credential fields
-					const target = c.backend_type;
-					let panel = FORMS[target];
-					if (target === 'wasabi' || target === 'r2' || target === 'b2') panel = document.getElementById('qtale-cs-form-s3compat');
-					if (panel && c.creds) {
-						Object.entries(c.creds).forEach(([k, v]) => {
-							const el = panel.querySelector('[data-cs-creds="' + k + '"]');
-							if (el) el.value = v;
-						});
-					}
-				}
-				document.getElementById('qtale-cs-test').addEventListener('click', async ()=>{
-					const data = gather();
-					if (!data) { setMsg('<?php echo esc_js( __( 'Velg en backend først', 'qtale-tts' ) ); ?>', '#b40000'); return; }
-					setMsg('<?php echo esc_js( __( 'Tester…', 'qtale-tts' ) ); ?>', '#475569');
-					const r = await apiCall('qtale_tts_cs_test', data);
-					if (r.ok && r.body.ok) setMsg(r.body.message || '<?php echo esc_js( __( 'OK', 'qtale-tts' ) ); ?>', '#0a7f3a');
-					else setMsg(r.body.message || r.body.error || '<?php echo esc_js( __( 'Feilet', 'qtale-tts' ) ); ?>', '#b40000');
-				});
-				document.getElementById('qtale-cs-save').addEventListener('click', async ()=>{
-					const data = gather();
-					if (!data) { setMsg('<?php echo esc_js( __( 'Velg en backend først', 'qtale-tts' ) ); ?>', '#b40000'); return; }
-					setMsg('<?php echo esc_js( __( 'Lagrer…', 'qtale-tts' ) ); ?>', '#475569');
-					const r = await apiCall('qtale_tts_cs_save', data);
-					if (r.ok && r.body.ok) {
-						setMsg('<?php echo esc_js( __( 'Lagret', 'qtale-tts' ) ); ?>', '#0a7f3a');
-						loadCurrent();
-					} else {
-						setMsg(r.body.message || r.body.error || '<?php echo esc_js( __( 'Feilet', 'qtale-tts' ) ); ?>', '#b40000');
-					}
-				});
-				document.getElementById('qtale-cs-delete').addEventListener('click', async ()=>{
-					if (!confirm('<?php echo esc_js( __( 'Slette cloud storage-konfigurasjon? (Eksisterende cold-filer ligger der de er — kun deaktivering)', 'qtale-tts' ) ); ?>')) return;
-					const type = BACKEND_SEL.value || 'ftp';
-					setMsg('<?php echo esc_js( __( 'Sletter…', 'qtale-tts' ) ); ?>', '#475569');
-					const r = await apiCall('qtale_tts_cs_delete', { backend_type: type });
-					if (r.ok && r.body.ok) {
-						setMsg('<?php echo esc_js( __( 'Slettet', 'qtale-tts' ) ); ?>', '#0a7f3a');
-						BACKEND_SEL.value = ''; showForm(''); loadCurrent();
-					} else {
-						setMsg(r.body.message || r.body.error || '<?php echo esc_js( __( 'Feilet', 'qtale-tts' ) ); ?>', '#b40000');
-					}
-				});
-				loadCurrent();
-			})();
-			</script>
 		</div>
 		<?php
 	}
@@ -1327,14 +1253,14 @@ class Qtale_TTS_Settings {
 	public static function ajax_flush_queue() {
 		check_ajax_referer( 'qtale_tts_flush_queue' );
 		if ( ! current_user_can( 'manage_options' ) ) {
-			wp_send_json_error( array( 'message' => __( 'Forbidden', 'qtale-tts' ) ), 403 );
+			wp_send_json_error( array( 'message' => __( 'Forbidden', 'q-tale-tts' ) ), 403 );
 		}
 		$cleared = Qtale_TTS::flush_pending_queue();
 		wp_send_json_success( array(
 			'cleared' => (int) $cleared,
 			'message' => sprintf(
 				/* translators: %d = number of queued generations removed */
-				_n( '%d planlagt generering fjernet fra køen.', '%d planlagte genereringer fjernet fra køen.', (int) $cleared, 'qtale-tts' ),
+				_n( '%d planlagt generering fjernet fra køen.', '%d planlagte genereringer fjernet fra køen.', (int) $cleared, 'q-tale-tts' ),
 				(int) $cleared
 			),
 		) );
@@ -1353,7 +1279,7 @@ class Qtale_TTS_Settings {
 	private static function cold_storage_guard() {
 		check_ajax_referer( 'qtale_tts_cloud_storage', 'nonce' );
 		if ( ! current_user_can( 'manage_options' ) ) {
-			wp_send_json_error( array( 'message' => __( 'Forbidden', 'qtale-tts' ) ), 403 );
+			wp_send_json_error( array( 'message' => __( 'Forbidden', 'q-tale-tts' ) ), 403 );
 		}
 	}
 
@@ -1366,7 +1292,7 @@ class Qtale_TTS_Settings {
 		$settings = Qtale_TTS::settings();
 		$key      = isset( $settings['api_key'] ) ? trim( (string) $settings['api_key'] ) : '';
 		if ( $key === '' ) {
-			return new WP_Error( 'qtale_not_configured', __( 'Sett API-nøkkel og lagre først for å konfigurere cloud storage.', 'qtale-tts' ) );
+			return new WP_Error( 'qtale_not_configured', __( 'Sett API-nøkkel og lagre først for å konfigurere cloud storage.', 'q-tale-tts' ) );
 		}
 		$api_base = ! empty( $settings['api_base'] ) ? untrailingslashit( $settings['api_base'] ) : 'https://api.qtale.no';
 		$args     = array(
@@ -1407,7 +1333,7 @@ class Qtale_TTS_Settings {
 				$msg = $data['message'];
 			} else {
 				/* translators: %d: HTTP status code. */
-				$msg = sprintf( __( 'API-feil (HTTP %d).', 'qtale-tts' ), $result['code'] );
+				$msg = sprintf( __( 'API-feil (HTTP %d).', 'q-tale-tts' ), $result['code'] );
 			}
 			wp_send_json_error( array( 'message' => sanitize_text_field( (string) $msg ) ) );
 		}
@@ -1428,7 +1354,7 @@ class Qtale_TTS_Settings {
 		check_ajax_referer( 'qtale_tts_cloud_storage', 'nonce' );
 		$backend = isset( $_POST['backend_type'] ) ? sanitize_key( wp_unslash( $_POST['backend_type'] ) ) : '';
 		if ( ! in_array( $backend, self::cold_storage_backends(), true ) ) {
-			wp_send_json_error( array( 'message' => __( 'Velg en backend først', 'qtale-tts' ) ) );
+			wp_send_json_error( array( 'message' => __( 'Velg en backend først', 'q-tale-tts' ) ) );
 		}
 		$age      = isset( $_POST['age_threshold_days'] ) ? absint( $_POST['age_threshold_days'] ) : 30;
 		$age      = max( 1, min( 3650, $age ) );
@@ -1533,7 +1459,7 @@ class Qtale_TTS_Settings {
 		check_ajax_referer( 'qtale_tts_cloud_storage', 'nonce' );
 		$backend = isset( $_POST['backend_type'] ) ? sanitize_key( wp_unslash( $_POST['backend_type'] ) ) : '';
 		if ( ! in_array( $backend, self::cold_storage_backends(), true ) ) {
-			wp_send_json_error( array( 'message' => __( 'Velg en backend først', 'qtale-tts' ) ) );
+			wp_send_json_error( array( 'message' => __( 'Velg en backend først', 'q-tale-tts' ) ) );
 		}
 		self::cold_storage_respond( self::cold_storage_request( 'DELETE', '/api/v1/cold-storage/config?backend_type=' . rawurlencode( $backend ) ) );
 	}
@@ -1541,7 +1467,7 @@ class Qtale_TTS_Settings {
 	public static function ajax_test_key() {
 		check_ajax_referer( 'qtale_tts_test_key' );
 		if ( ! current_user_can( 'manage_options' ) ) {
-			wp_send_json_error( array( 'message' => __( 'Forbidden', 'qtale-tts' ) ), 403 );
+			wp_send_json_error( array( 'message' => __( 'Forbidden', 'q-tale-tts' ) ), 403 );
 		}
 		$key      = isset( $_POST['key'] ) ? sanitize_text_field( wp_unslash( $_POST['key'] ) ) : '';
 		$settings = Qtale_TTS::settings();
@@ -1553,25 +1479,16 @@ class Qtale_TTS_Settings {
 			wp_send_json_error( array( 'message' => $me->get_error_message() ) );
 		}
 
-		// 2) Persist tier_label + allowed_designs (admin can't edit these directly)
+		// 2) Persist informational account fields (plan label, company) — shown in the admin UI only.
 		$saved = get_option( Qtale_TTS::OPTION_KEY, array() );
 		if ( ! is_array( $saved ) ) {
 			$saved = array();
 		}
-		$saved['tier_name']       = isset( $me['tier_label'] ) ? sanitize_text_field( $me['tier_label'] ) : '';
-		$saved['tier_key']        = isset( $me['tier'] ) ? sanitize_text_field( $me['tier'] ) : '';
-		$saved['allowed_designs'] = isset( $me['allowed_designs'] ) && is_array( $me['allowed_designs'] )
-			? array_map( 'sanitize_key', $me['allowed_designs'] )
-			: array();
-		$saved['company_name']    = isset( $me['company'] ) ? sanitize_text_field( $me['company'] ) : '';
-		// v2.4.3 — addon-gating: lese addons.dual_player fra /me-respons
-		$saved['dual_player_addon']       = ! empty( $me['addons']['dual_player'] ) ? 1 : 0;
-		// v2.5 — addon-gating: addons.translation_modal styrer om Translation Modal-feature rendres
-		$saved['translation_modal_addon'] = ! empty( $me['addons']['translation_modal'] ) ? 1 : 0;
-		// v2.6 — addon-gating: addons.utility_pack styrer Print + PDF (A+/Del er alltid gratis)
-		$saved['utility_pack_addon']      = ! empty( $me['addons']['utility_pack'] ) ? 1 : 0;
-		// v2.6.17 — Q-Text tier (access/pro/enterprise) for badge i modal + tier-cap
-		$saved['qtext_tier']              = isset( $me['addons']['qtext_tier'] ) ? sanitize_key( (string) $me['addons']['qtext_tier'] ) : '';
+		$saved['tier_name']    = isset( $me['tier_label'] ) ? sanitize_text_field( $me['tier_label'] ) : '';
+		$saved['tier_key']     = isset( $me['tier'] ) ? sanitize_text_field( $me['tier'] ) : '';
+		$saved['company_name'] = isset( $me['company'] ) ? sanitize_text_field( $me['company'] ) : '';
+		// Q-Text plan label (access/pro/enterprise) shown as a badge in the translation modal.
+		$saved['qtext_tier']   = isset( $me['addons']['qtext_tier'] ) ? sanitize_key( (string) $me['addons']['qtext_tier'] ) : '';
 		// Bypass persistent object caches (Redis/Memcached): clear before and after the
 		// update, otherwise a stale read can be served back to the render layer.
 		wp_cache_delete( Qtale_TTS::OPTION_KEY, 'options' );
@@ -1586,8 +1503,6 @@ class Qtale_TTS_Settings {
 			array(
 				'voice_count'    => $voice_count,
 				'tier_label'     => $saved['tier_name'],
-				'allowed_count'  => count( $saved['allowed_designs'] ),
-				'total_designs'  => count( Qtale_TTS::designs() ),
 				'company'        => $saved['company_name'],
 			)
 		);
@@ -1600,12 +1515,12 @@ class Qtale_TTS_Settings {
 	public static function ajax_refresh_designs() {
 		check_ajax_referer( 'qtale_tts_refresh_designs' );
 		if ( ! current_user_can( 'manage_options' ) ) {
-			wp_send_json_error( array( 'message' => __( 'Forbidden', 'qtale-tts' ) ), 403 );
+			wp_send_json_error( array( 'message' => __( 'Forbidden', 'q-tale-tts' ) ), 403 );
 		}
 		$settings = Qtale_TTS::settings();
 		$key      = isset( $settings['api_key'] ) ? $settings['api_key'] : '';
 		if ( ! $key ) {
-			wp_send_json_error( array( 'message' => __( 'API-nøkkel mangler. Lim inn nøkkel + test først.', 'qtale-tts' ) ) );
+			wp_send_json_error( array( 'message' => __( 'API-nøkkel mangler. Lim inn nøkkel + test først.', 'q-tale-tts' ) ) );
 		}
 		$client = new Qtale_TTS_Client( $settings['api_base'], $key );
 		$resp   = $client->player_designs();
@@ -1614,22 +1529,14 @@ class Qtale_TTS_Settings {
 		}
 		$designs = isset( $resp['designs'] ) && is_array( $resp['designs'] ) ? $resp['designs'] : array();
 
-		// v2.6.2 — Refresh syncer NÅ også addon/tier-flagg fra /api/v1/me. Tidligere
-		// måtte admin klikke separat "Test nøkkel" når et addon (Translation Modal,
-		// Utility Pack, Dual Player) ble aktivert serverside — UX-felle. Én knapp,
-		// ett API-kall ekstra: hele server-state speilet til WP-options.
+		// Refresh also syncs the informational account fields from /api/v1/me.
 		$me = $client->me();
 		if ( ! is_wp_error( $me ) && is_array( $me ) ) {
 			$saved_me = get_option( Qtale_TTS::OPTION_KEY, array() );
 			if ( ! is_array( $saved_me ) ) $saved_me = array();
 			$saved_me['tier_name']                = isset( $me['tier_label'] ) ? sanitize_text_field( $me['tier_label'] ) : ( $saved_me['tier_name'] ?? '' );
 			$saved_me['tier_key']                 = isset( $me['tier'] ) ? sanitize_text_field( $me['tier'] ) : ( $saved_me['tier_key'] ?? '' );
-			$saved_me['allowed_designs']          = isset( $me['allowed_designs'] ) && is_array( $me['allowed_designs'] )
-				? array_map( 'sanitize_key', $me['allowed_designs'] ) : ( $saved_me['allowed_designs'] ?? array() );
 			$saved_me['company_name']             = isset( $me['company'] ) ? sanitize_text_field( $me['company'] ) : ( $saved_me['company_name'] ?? '' );
-			$saved_me['dual_player_addon']        = ! empty( $me['addons']['dual_player'] ) ? 1 : 0;
-			$saved_me['translation_modal_addon']  = ! empty( $me['addons']['translation_modal'] ) ? 1 : 0;
-			$saved_me['utility_pack_addon']       = ! empty( $me['addons']['utility_pack'] ) ? 1 : 0;
 			$saved_me['qtext_tier']               = isset( $me['addons']['qtext_tier'] ) ? sanitize_key( (string) $me['addons']['qtext_tier'] ) : '';
 			wp_cache_delete( Qtale_TTS::OPTION_KEY, 'options' );
 			update_option( Qtale_TTS::OPTION_KEY, $saved_me );

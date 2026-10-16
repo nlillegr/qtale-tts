@@ -24,6 +24,7 @@ class Qtale_TTS_Post_Meta {
 
 	public static function register() {
 		add_action( 'add_meta_boxes',     array( __CLASS__, 'register_metabox' ) );
+		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_admin_assets' ) );
 		add_action( 'save_post',          array( __CLASS__, 'save_metabox' ) );
 		add_action( 'wp_ajax_qtale_tts_generate_post', array( __CLASS__, 'ajax_generate_post' ) );
 		add_filter( 'manage_posts_columns',     array( __CLASS__, 'add_column' ) );
@@ -38,7 +39,7 @@ class Qtale_TTS_Post_Meta {
 		foreach ( $pts as $pt ) {
 			add_meta_box(
 				'qtale-tts-post-meta',
-				__( 'Q-Tale Audio Player', 'qtale-tts' ),
+				__( 'Q-Tale Audio Player', 'q-tale-tts' ),
 				array( __CLASS__, 'render_metabox' ),
 				$pt,
 				'side',     // høyre sidebar (samme kolonne som Kategorier/Tags)
@@ -55,19 +56,119 @@ class Qtale_TTS_Post_Meta {
 		$design_id = isset( $s['default_design_public_id'] ) ? $s['default_design_public_id'] : '';
 		$auto_on = ! empty( $s['auto_generate'] ) && in_array( $s['placement'], array( 'above', 'below' ), true );
 
-		// Per-post player picker — Odin/Tor/Valhalla only
-		$me             = self::customer_meta();
-		$picker_ok      = self::picker_allowed( $me['tier'] );
+		// Per-post player picker (Studio designs + every built-in design).
 		$post_design    = get_post_meta( $post->ID, self::DESIGN_META, true );
-		$custom_designs = $picker_ok ? self::fetch_custom_designs() : array();
-		$std_all        = Qtale_TTS::designs();
-		$std_allowed    = ! empty( $me['allowed'] ) ? array_intersect_key( $std_all, array_flip( $me['allowed'] ) ) : $std_all;
+		$custom_designs = self::fetch_custom_designs();
+		$std_allowed    = Qtale_TTS::designs();
 
 		// Show actual effective state
 		$effective = self::is_enabled_for_post( $post->ID );
 
 		?>
-		<style>
+		<?php
+		// Player is configured if EITHER Egen (Studio) OR Standard (Odin/Tor/etc) is set
+		$has_player = ! empty( $design_id ) || ! empty( $s['default_design'] );
+		$player_label = $design_id
+			? __( 'Egen player', 'q-tale-tts' )
+			: ( ! empty( $s['default_design'] ) ? __( 'Standard:', 'q-tale-tts' ) . ' ' . esc_html( $s['default_design'] ) : '' );
+		?>
+		<?php if ( empty( $s['api_key'] ) ) : ?>
+			<div class="qtale-pm-no-design">
+				<span class="dashicons dashicons-warning"></span><?php esc_html_e( 'API-nøkkel mangler i Innstillinger → Q-Tale TTS.', 'q-tale-tts' ); ?>
+			</div>
+		<?php elseif ( ! $has_player ) : ?>
+			<div class="qtale-pm-no-design">
+				<span class="dashicons dashicons-warning"></span><?php esc_html_e( 'Velg en player-design under Innstillinger → Q-Tale TTS.', 'q-tale-tts' ); ?>
+			</div>
+		<?php else : ?>
+			<div class="qtale-pm-status <?php echo $effective ? 'on' : 'off'; ?>">
+				<span class="dot"></span>
+				<?php if ( $effective ) : ?>
+					<?php esc_html_e( 'Player vises på denne posten', 'q-tale-tts' ); ?>
+				<?php else : ?>
+					<?php esc_html_e( 'Player skjult fra denne posten', 'q-tale-tts' ); ?>
+				<?php endif; ?>
+			</div>
+			<div style="font-size:11px;color:#64748b;margin:-8px 0 12px;padding:0 2px;">
+				<?php echo esc_html( $player_label ); ?>
+			</div>
+		<?php endif; ?>
+
+		<label style="display:block;font-size:12px;font-weight:600;margin:0 0 5px;color:#0f172a;">
+			<?php esc_html_e( 'Player for denne posten', 'q-tale-tts' ); ?>
+		</label>
+		<select name="qtale_player_design" style="width:100%;margin:0 0 14px;padding:7px 9px;border:1px solid #e2e8f0;border-radius:6px;font-size:13px;background:#fff;">
+			<option value="" <?php selected( $post_design, '' ); ?>><?php esc_html_e( 'Standard (fra innstillinger)', 'q-tale-tts' ); ?></option>
+			<?php if ( $custom_designs ) : ?>
+			<optgroup label="<?php esc_attr_e( 'Mine design', 'q-tale-tts' ); ?>">
+				<?php foreach ( $custom_designs as $d ) : ?>
+					<option value="<?php echo esc_attr( $d['public_id'] ); ?>" <?php selected( $post_design, $d['public_id'] ); ?>><?php echo esc_html( $d['name'] ); ?></option>
+				<?php endforeach; ?>
+			</optgroup>
+			<?php endif; ?>
+			<optgroup label="<?php esc_attr_e( 'Standard-spillere', 'q-tale-tts' ); ?>">
+				<?php foreach ( $std_allowed as $key => $label ) : ?>
+					<option value="std:<?php echo esc_attr( $key ); ?>" <?php selected( $post_design, 'std:' . $key ); ?>><?php echo esc_html( $label ); ?></option>
+				<?php endforeach; ?>
+			</optgroup>
+		</select>
+
+		<label class="qtale-pm-radio">
+			<input type="radio" name="qtale_player_enabled" value="inherit" <?php checked( $value, 'inherit' ); ?>>
+			<strong><?php esc_html_e( 'Følg standard', 'q-tale-tts' ); ?></strong>
+			<span class="desc">
+				<?php
+				echo $auto_on
+					? esc_html__( '(global auto-injicering er PÅ → player vises)', 'q-tale-tts' )
+					: esc_html__( '(global auto-injicering er AV → player skjult)', 'q-tale-tts' );
+				?>
+			</span>
+		</label>
+		<label class="qtale-pm-radio">
+			<input type="radio" name="qtale_player_enabled" value="force" <?php checked( $value, 'force' ); ?>>
+			<strong><?php esc_html_e( 'Tving på', 'q-tale-tts' ); ?></strong>
+			<span class="desc"><?php esc_html_e( 'Alltid vis player — selv om global er av', 'q-tale-tts' ); ?></span>
+		</label>
+		<label class="qtale-pm-radio">
+			<input type="radio" name="qtale_player_enabled" value="skip" <?php checked( $value, 'skip' ); ?>>
+			<strong><?php esc_html_e( 'Skjul', 'q-tale-tts' ); ?></strong>
+			<span class="desc"><?php esc_html_e( 'Aldri vis player — selv om global er på', 'q-tale-tts' ); ?></span>
+		</label>
+
+		<?php if ( $design_id && $post->post_status === 'publish' ) : ?>
+			<button type="button" class="qtale-pm-gen" id="qtale-pm-gen-btn" data-post-id="<?php echo esc_attr( $post->ID ); ?>">
+				<span class="dashicons dashicons-controls-volumeon"></span><?php esc_html_e( 'Generér audio for alle språk nå', 'q-tale-tts' ); ?>
+			</button>
+			<div id="qtale-pm-gen-result" style="margin-top:8px;font-size:11px;"></div>
+		<?php endif; ?>
+
+		<?php
+	}
+
+	/**
+	 * Metabox styles + the "Generate now" button script, registered through the
+	 * enqueue API (inline-only handles) on the post editor screens that show the metabox.
+	 */
+	public static function enqueue_admin_assets( $hook ) {
+		if ( ! in_array( $hook, array( 'post.php', 'post-new.php' ), true ) ) {
+			return;
+		}
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+		$s      = Qtale_TTS::settings();
+		$types  = ! empty( $s['post_types'] ) && is_array( $s['post_types'] ) ? $s['post_types'] : array( 'post' );
+		if ( ! $screen || empty( $screen->post_type ) || ! in_array( $screen->post_type, $types, true ) ) {
+			return;
+		}
+		wp_register_style( 'qtale-tts-post-meta', false, array(), QTALE_TTS_VERSION );
+		wp_enqueue_style( 'qtale-tts-post-meta' );
+		wp_add_inline_style( 'qtale-tts-post-meta', self::metabox_css() );
+		wp_register_script( 'qtale-tts-post-meta', false, array(), QTALE_TTS_VERSION, true );
+		wp_enqueue_script( 'qtale-tts-post-meta' );
+		wp_add_inline_script( 'qtale-tts-post-meta', self::metabox_js() );
+	}
+
+	private static function metabox_css() {
+		return <<<'CSS'
 			#qtale-tts-post-meta .qtale-pm-status{
 				display:flex;align-items:center;gap:6px;padding:8px 11px;border-radius:6px;
 				margin:0 0 12px;font-size:12px;font-weight:600;
@@ -99,98 +200,22 @@ class Qtale_TTS_Post_Meta {
 			#qtale-tts-post-meta .dashicons{
 				font-size:16px;width:16px;height:16px;line-height:1;vertical-align:text-bottom;margin-right:4px;
 			}
-		</style>
+CSS;
+	}
 
-		<?php
-		// Player is configured if EITHER Egen (Studio) OR Standard (Odin/Tor/etc) is set
-		$has_player = ! empty( $design_id ) || ! empty( $s['default_design'] );
-		$player_label = $design_id
-			? __( 'Egen player', 'qtale-tts' )
-			: ( ! empty( $s['default_design'] ) ? __( 'Standard:', 'qtale-tts' ) . ' ' . esc_html( $s['default_design'] ) : '' );
+	private static function metabox_js() {
+		ob_start();
 		?>
-		<?php if ( empty( $s['api_key'] ) ) : ?>
-			<div class="qtale-pm-no-design">
-				<span class="dashicons dashicons-warning"></span><?php esc_html_e( 'API-nøkkel mangler i Innstillinger → Q-Tale TTS.', 'qtale-tts' ); ?>
-			</div>
-		<?php elseif ( ! $has_player ) : ?>
-			<div class="qtale-pm-no-design">
-				<span class="dashicons dashicons-warning"></span><?php esc_html_e( 'Velg en player-design under Innstillinger → Q-Tale TTS.', 'qtale-tts' ); ?>
-			</div>
-		<?php else : ?>
-			<div class="qtale-pm-status <?php echo $effective ? 'on' : 'off'; ?>">
-				<span class="dot"></span>
-				<?php if ( $effective ) : ?>
-					<?php esc_html_e( 'Player vises på denne posten', 'qtale-tts' ); ?>
-				<?php else : ?>
-					<?php esc_html_e( 'Player skjult fra denne posten', 'qtale-tts' ); ?>
-				<?php endif; ?>
-			</div>
-			<div style="font-size:11px;color:#64748b;margin:-8px 0 12px;padding:0 2px;">
-				<?php echo esc_html( $player_label ); ?>
-			</div>
-		<?php endif; ?>
-
-		<?php if ( $picker_ok ) : ?>
-		<label style="display:block;font-size:12px;font-weight:600;margin:0 0 5px;color:#0f172a;">
-			<?php esc_html_e( 'Player for denne posten', 'qtale-tts' ); ?>
-		</label>
-		<select name="qtale_player_design" style="width:100%;margin:0 0 14px;padding:7px 9px;border:1px solid #e2e8f0;border-radius:6px;font-size:13px;background:#fff;">
-			<option value="" <?php selected( $post_design, '' ); ?>><?php esc_html_e( 'Standard (fra innstillinger)', 'qtale-tts' ); ?></option>
-			<?php if ( $custom_designs ) : ?>
-			<optgroup label="<?php esc_attr_e( 'Mine design', 'qtale-tts' ); ?>">
-				<?php foreach ( $custom_designs as $d ) : ?>
-					<option value="<?php echo esc_attr( $d['public_id'] ); ?>" <?php selected( $post_design, $d['public_id'] ); ?>><?php echo esc_html( $d['name'] ); ?></option>
-				<?php endforeach; ?>
-			</optgroup>
-			<?php endif; ?>
-			<optgroup label="<?php esc_attr_e( 'Standard-spillere', 'qtale-tts' ); ?>">
-				<?php foreach ( $std_allowed as $key => $label ) : ?>
-					<option value="std:<?php echo esc_attr( $key ); ?>" <?php selected( $post_design, 'std:' . $key ); ?>><?php echo esc_html( $label ); ?></option>
-				<?php endforeach; ?>
-			</optgroup>
-		</select>
-		<?php endif; ?>
-
-		<label class="qtale-pm-radio">
-			<input type="radio" name="qtale_player_enabled" value="inherit" <?php checked( $value, 'inherit' ); ?>>
-			<strong><?php esc_html_e( 'Følg standard', 'qtale-tts' ); ?></strong>
-			<span class="desc">
-				<?php
-				echo $auto_on
-					? esc_html__( '(global auto-injicering er PÅ → player vises)', 'qtale-tts' )
-					: esc_html__( '(global auto-injicering er AV → player skjult)', 'qtale-tts' );
-				?>
-			</span>
-		</label>
-		<label class="qtale-pm-radio">
-			<input type="radio" name="qtale_player_enabled" value="force" <?php checked( $value, 'force' ); ?>>
-			<strong><?php esc_html_e( 'Tving på', 'qtale-tts' ); ?></strong>
-			<span class="desc"><?php esc_html_e( 'Alltid vis player — selv om global er av', 'qtale-tts' ); ?></span>
-		</label>
-		<label class="qtale-pm-radio">
-			<input type="radio" name="qtale_player_enabled" value="skip" <?php checked( $value, 'skip' ); ?>>
-			<strong><?php esc_html_e( 'Skjul', 'qtale-tts' ); ?></strong>
-			<span class="desc"><?php esc_html_e( 'Aldri vis player — selv om global er på', 'qtale-tts' ); ?></span>
-		</label>
-
-		<?php if ( $design_id && $post->post_status === 'publish' ) : ?>
-			<button type="button" class="qtale-pm-gen" id="qtale-pm-gen-btn" data-post-id="<?php echo esc_attr( $post->ID ); ?>">
-				<span class="dashicons dashicons-controls-volumeon"></span><?php esc_html_e( 'Generér audio for alle språk nå', 'qtale-tts' ); ?>
-			</button>
-			<div id="qtale-pm-gen-result" style="margin-top:8px;font-size:11px;"></div>
-		<?php endif; ?>
-
-		<script>
 		(function(){
 			const btn = document.getElementById('qtale-pm-gen-btn');
 			if (!btn) return;
-			const msgScheduling = '<?php echo esc_js( __( 'Planlegger generering …', 'qtale-tts' ) ); ?>';
+			const msgScheduling = '<?php echo esc_js( __( 'Planlegger generering …', 'q-tale-tts' ) ); ?>';
 			const msgScheduled  = '<?php
 				/* translators: %1$s: number of language jobs, %2$s: estimated minutes */
-				echo esc_js( __( '%1$s språk-jobber planlagt (~%2$s min)', 'qtale-tts' ) );
+				echo esc_js( __( '%1$s språk-jobber planlagt (~%2$s min)', 'q-tale-tts' ) );
 			?>';
-			const msgFailed     = '<?php echo esc_js( __( 'Mislyktes', 'qtale-tts' ) ); ?>';
-			const msgErrorPfx   = '<?php echo esc_js( __( 'Feil:', 'qtale-tts' ) ); ?> ';
+			const msgFailed     = '<?php echo esc_js( __( 'Mislyktes', 'q-tale-tts' ) ); ?>';
+			const msgErrorPfx   = '<?php echo esc_js( __( 'Feil:', 'q-tale-tts' ) ); ?> ';
 			btn.addEventListener('click', async () => {
 				const res = document.getElementById('qtale-pm-gen-result');
 				btn.disabled = true;
@@ -222,8 +247,8 @@ class Qtale_TTS_Post_Meta {
 				}
 			});
 		})();
-		</script>
 		<?php
+		return (string) ob_get_clean();
 	}
 
 	public static function save_metabox( $post_id ) {
@@ -265,34 +290,6 @@ class Qtale_TTS_Post_Meta {
 		return $auto_on;
 	}
 
-	/** Tiers that may pick a different player per post. */
-	const PICKER_TIERS = array( 'valhalla', 'thor', 'odin' );
-
-	/** Customer tier + allowed standard-designs (cached 15 min from /api/v1/me). */
-	public static function customer_meta() {
-		$cache = get_transient( 'qtale_tts_me' );
-		if ( is_array( $cache ) ) return $cache;
-		$out = array( 'tier' => '', 'allowed' => array() );
-		$s = Qtale_TTS::settings();
-		if ( ! empty( $s['api_key'] ) ) {
-			$client = new Qtale_TTS_Client( $s['api_base'], $s['api_key'] );
-			$me = $client->me();
-			if ( ! is_wp_error( $me ) ) {
-				$out['tier'] = ! empty( $me['tier'] ) ? strtolower( $me['tier'] ) : '';
-				if ( ! empty( $me['allowed_designs'] ) && is_array( $me['allowed_designs'] ) ) {
-					$out['allowed'] = $me['allowed_designs'];
-				}
-			}
-		}
-		set_transient( 'qtale_tts_me', $out, 15 * MINUTE_IN_SECONDS );
-		return $out;
-	}
-
-	/** Per-post player picker is an Odin/Tor/Valhalla feature only. */
-	public static function picker_allowed( $tier ) {
-		return in_array( $tier, self::PICKER_TIERS, true );
-	}
-
 	/** Customer's saved Studio designs (cached 5 min) → [ ['public_id','name'], … ]. */
 	public static function fetch_custom_designs() {
 		$s = Qtale_TTS::settings();
@@ -322,8 +319,7 @@ class Qtale_TTS_Post_Meta {
 	 * Resolve which player a post should use.
 	 *   Returns array( type, id ): type='studio' → id is a Studio public_id;
 	 *   type='standard' → id is a standard-design key (odin/tor/…).
-	 * Per-post override (_qtale_player_design) only applies to picker-eligible tiers;
-	 * otherwise the settings default is used.
+	 * Per-post override (_qtale_player_design) wins; otherwise the settings default is used.
 	 */
 	public static function player_for_post( $post_id ) {
 		$s = Qtale_TTS::settings();
@@ -344,17 +340,17 @@ class Qtale_TTS_Post_Meta {
 		check_ajax_referer( 'qtale_tts_generate_post' );
 		$post_id = isset( $_POST['post_id'] ) ? absint( wp_unslash( $_POST['post_id'] ) ) : 0;
 		if ( ! $post_id || ! current_user_can( 'edit_post', $post_id ) ) {
-			wp_send_json_error( array( 'message' => __( 'Forbidden', 'qtale-tts' ) ), 403 );
+			wp_send_json_error( array( 'message' => __( 'Forbidden', 'q-tale-tts' ) ), 403 );
 		}
 		$post = get_post( $post_id );
-		if ( ! $post ) wp_send_json_error( array( 'message' => __( 'Post not found', 'qtale-tts' ) ) );
+		if ( ! $post ) wp_send_json_error( array( 'message' => __( 'Post not found', 'q-tale-tts' ) ) );
 
 		$s = Qtale_TTS::settings();
 		list( $ptype, $pid ) = self::player_for_post( $post_id );
 		// Standard players render (and generate) on view — nothing to pre-schedule here.
 		if ( $ptype !== 'studio' || $pid === '' ) {
 			wp_send_json_success( array( 'scheduled' => 0, 'total_langs' => 0,
-				'note' => __( 'Standard-spiller — lyd genereres ved visning.', 'qtale-tts' ) ) );
+				'note' => __( 'Standard-spiller — lyd genereres ved visning.', 'q-tale-tts' ) ) );
 		}
 		$design_id = $pid;
 
@@ -363,7 +359,7 @@ class Qtale_TTS_Post_Meta {
 			$client = new Qtale_TTS_Client( $s['api_base'], $s['api_key'] );
 			$resp = $client->player_design_by_id( $design_id );
 			if ( is_wp_error( $resp ) || empty( $resp['design'] ) ) {
-				wp_send_json_error( array( 'message' => __( 'Design ikke funnet.', 'qtale-tts' ) ) );
+				wp_send_json_error( array( 'message' => __( 'Design ikke funnet.', 'q-tale-tts' ) ) );
 			}
 			$design = $resp['design'];
 			set_transient( 'qtale_design_' . md5( $design_id ), $design, 30 ); // 30s TTL, must match the shortcode renderer.
@@ -406,10 +402,10 @@ class Qtale_TTS_Post_Meta {
 		// Insert before "date" column
 		$new = array();
 		foreach ( $columns as $k => $v ) {
-			if ( $k === 'date' ) $new['qtale_tts'] = __( 'Q-Tale', 'qtale-tts' );
+			if ( $k === 'date' ) $new['qtale_tts'] = __( 'Q-Tale', 'q-tale-tts' );
 			$new[ $k ] = $v;
 		}
-		if ( ! isset( $new['qtale_tts'] ) ) $new['qtale_tts'] = __( 'Q-Tale', 'qtale-tts' );
+		if ( ! isset( $new['qtale_tts'] ) ) $new['qtale_tts'] = __( 'Q-Tale', 'q-tale-tts' );
 		return $new;
 	}
 
@@ -418,13 +414,13 @@ class Qtale_TTS_Post_Meta {
 		$enabled = self::is_enabled_for_post( $post_id );
 		$meta = get_post_meta( $post_id, self::META_KEY, true );
 		if ( $meta === 'force' ) {
-			echo '<span title="' . esc_attr__( 'Tvunget på (overstyrer global)', 'qtale-tts' ) . '" style="color:#16a34a;font-weight:700;"><span class="dashicons dashicons-yes-alt"></span> ' . esc_html__( 'ON', 'qtale-tts' ) . '</span>';
+			echo '<span title="' . esc_attr__( 'Tvunget på (overstyrer global)', 'q-tale-tts' ) . '" style="color:#16a34a;font-weight:700;"><span class="dashicons dashicons-yes-alt"></span> ' . esc_html__( 'ON', 'q-tale-tts' ) . '</span>';
 		} elseif ( $meta === 'skip' ) {
-			echo '<span title="' . esc_attr__( 'Tvunget av (overstyrer global)', 'qtale-tts' ) . '" style="color:#dc2626;font-weight:700;"><span class="dashicons dashicons-dismiss"></span> ' . esc_html__( 'OFF', 'qtale-tts' ) . '</span>';
+			echo '<span title="' . esc_attr__( 'Tvunget av (overstyrer global)', 'q-tale-tts' ) . '" style="color:#dc2626;font-weight:700;"><span class="dashicons dashicons-dismiss"></span> ' . esc_html__( 'OFF', 'q-tale-tts' ) . '</span>';
 		} elseif ( $enabled ) {
-			echo '<span title="' . esc_attr__( 'På (følger standard)', 'qtale-tts' ) . '" style="color:#0a7f3a;"><span class="dashicons dashicons-marker"></span></span>';
+			echo '<span title="' . esc_attr__( 'På (følger standard)', 'q-tale-tts' ) . '" style="color:#0a7f3a;"><span class="dashicons dashicons-marker"></span></span>';
 		} else {
-			echo '<span title="' . esc_attr__( 'Av (følger standard)', 'qtale-tts' ) . '" style="color:#94a3b8;"><span class="dashicons dashicons-marker"></span></span>';
+			echo '<span title="' . esc_attr__( 'Av (følger standard)', 'q-tale-tts' ) . '" style="color:#94a3b8;"><span class="dashicons dashicons-marker"></span></span>';
 		}
 	}
 }

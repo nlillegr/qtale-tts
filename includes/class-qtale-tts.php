@@ -143,8 +143,7 @@ class Qtale_TTS {
 			'default_theme'     => 'auto',
 			'source_language'   => '',  // tom = auto-detect fra get_locale() ved bruk
 
-			'allowed_designs'   => array(),  // empty = all allowed
-			'tier_name'         => '',       // shown in admin UI as a friendly label
+			'tier_name'         => '',       // informational label from the account (shown in admin UI)
 			// 7 fra v2.7.0 (var 30). Cold-storage flytter lyd til kundens eget arkiv
 			// etter 30 dager og bytter audio_url. Med 30 dagers cache falt de to
 			// grensene sammen: en transient fornyet på dag 25 holdt den gamle
@@ -180,10 +179,7 @@ class Qtale_TTS {
 			'dual_slot2_id'     => '',
 			'dual_layout'       => 'vertical',  // 'vertical' (stablet) | 'horizontal' (side-om-side)
 			'dual_gap'          => 8,    // px mellom de to playerne
-			'dual_player_addon' => 0,    // gating-flag — settes av /api/v1/me basert på system_settings-allowlist (read-only)
-			'translation_modal_addon' => 0, // v2.5 — gating-flag (read-only, satt fra /api/v1/me)
-			'utility_pack_addon'      => 0, // v2.6 — Verktøy-pakke (Print + PDF) gating. A+/Del er ALLTID gratis.
-			'qtext_tier'              => '', // v2.6.17 — Q-Text tier (access/pro/enterprise) for badge + cap
+			'qtext_tier'              => '', // informational: Q-Text plan label shown in the translation modal badge
 		);
 	}
 
@@ -200,26 +196,18 @@ class Qtale_TTS {
 
 	public static function placements() {
 		return array(
-			'manual' => __( 'Kun shortcode [qtale]', 'qtale-tts' ),
-			'above'  => __( 'Auto: over innhold', 'qtale-tts' ),
-			'below'  => __( 'Auto: under innhold', 'qtale-tts' ),
+			'manual' => __( 'Kun shortcode [qtale]', 'q-tale-tts' ),
+			'above'  => __( 'Auto: over innhold', 'q-tale-tts' ),
+			'below'  => __( 'Auto: under innhold', 'q-tale-tts' ),
 		);
 	}
 
 	/**
-	 * Returns the design map filtered to those the customer's tier allows.
-	 * If allowed_designs is empty the full map is returned.
+	 * All built-in player designs. Every design shipped in the plugin is available
+	 * to every site; nothing is locked behind an account plan.
 	 */
 	public static function allowed_designs_map() {
-		$settings = self::settings();
-		$all      = self::designs();
-		$allow    = isset( $settings['allowed_designs'] ) && is_array( $settings['allowed_designs'] )
-			? $settings['allowed_designs']
-			: array();
-		if ( empty( $allow ) ) {
-			return $all;
-		}
-		return array_intersect_key( $all, array_flip( $allow ) );
+		return self::designs();
 	}
 
 	/**
@@ -302,30 +290,11 @@ class Qtale_TTS {
 		);
 	}
 
-	/**
-	 * Player designs allowed per tier. Mirror of the server-side TIER_DESIGNS map
-	 * on the Q-Tale API server — keep in sync. We still fetch the authoritative
-	 * list from /api/v1/me when the user clicks "Test nøkkel", so this is just a
-	 * fallback when the plugin is offline or pre-validation.
-	 */
-	public static function tier_designs() {
-		return array(
-			'nanna'    => array( 'bragi', 'lodur' ),
-			'beaivi'   => array( 'bragi', 'lodur', 'beaivi', 'raedie' ),
-			'frigg'    => array( 'bragi', 'lodur', 'frigg', 'baldr', 'njord', 'froya' ),
-			'valhalla' => array( 'bragi', 'lodur', 'frigg', 'baldr', 'njord', 'froya',
-			                     'idunn', 'saga', 'beaivi', 'raedie' ),
-			'thor'     => array( 'bragi', 'lodur', 'frigg', 'baldr', 'njord', 'froya',
-			                     'idunn', 'saga', 'beaivi', 'raedie', 'heimdall', 'tor' ),
-			'odin'     => array_keys( self::designs() ),  // ALL
-		);
-	}
-
 	public static function themes() {
 		return array(
-			'auto' => __( 'Auto (følger nettsiden)', 'qtale-tts' ),
-			'dark' => __( 'Mørk', 'qtale-tts' ),
-			'light' => __( 'Lys', 'qtale-tts' ),
+			'auto' => __( 'Auto (følger nettsiden)', 'q-tale-tts' ),
+			'dark' => __( 'Mørk', 'q-tale-tts' ),
+			'light' => __( 'Lys', 'q-tale-tts' ),
 		);
 	}
 }
