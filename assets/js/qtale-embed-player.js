@@ -1,9 +1,17 @@
 /**
  * Q-Tale Embed Player — design-driven player for WP-shortcode use.
  *
- * Hosted at https://qtale.no/static/qtale-embed-player.js — loaded by the
- * Q-Tale WP-plugin when a [qtale-player id="..."] shortcode renders.
+ * Served from qtale.no/static and bundled with the Q-Tale WordPress plugin
+ * (loaded from the site itself there) — used when a [qtale-player id="..."] shortcode renders.
  *
+ * v2.9.1 (2026-12-23): no network request at page load (audio metadata is
+ *   fetched on first interaction, credit lookup is skipped when the plugin
+ *   supplies the plan), print is done in-page (no pop-up window, no
+ *   document-write call, no generated script element), clipboard uses the async API only.
+ *
+ * v2.9 (2026-11-04): layout etter BEHOLDERENS bredde (Bar som ikke får plass → kompakt Card,
+ *   ResizeObserver, aldri mens den spiller), .qte-compact-klasse i stedet for kun ≤480-media-query,
+ *   data-layout="auto|bar|card", og audio-lyttere leser this._els live (var døde etter re-render).
  * v2 (2026-05-26): TOTAL REWRITE for 1:1 parity with the Player Designer
  * preview (app.qtale.no/player-designer). The player is now fully config-
  * driven and honors every design field instead of forcing a fixed pill:
@@ -13,15 +21,9 @@
  * Visual logic mirrors renderPreview() in portal_player_designer.js so the
  * live player matches what the customer designed.
  *
- *   <script src="https://qtale.no/static/qtale-embed-player.js" defer></script>
- *   <div data-qtale-embed
- *        data-design-id="qpd_xyz"
- *        data-config='{"layout":"bar","play_bg":"#2F6697","synth_on":true,...}'
- *        data-source-lang="no"
- *        data-audio-no-male="https://app.qtale.no/audio/abc.mp3"
- *        data-audio-no-female="https://app.qtale.no/audio/def.mp3"
- *        data-poll-url="https://inyheter.no/wp-json/qtale-tts/v1/embed-poll/qpd_xyz/123"
- *   ></div>
+ * Markup (written by the plugin): a container with data-qtale-embed,
+ * data-design-id, data-config (JSON), data-source-lang, data-audio-<lang>[-male|-female]
+ * and data-poll-url.
  *
  * No external deps. Tested in Chrome 120+, Firefox 120+, Safari 17+.
  */
@@ -65,44 +67,49 @@
 }
 .qte *{box-sizing:border-box;}
 .qte.layout-bar{padding:10px 20px 10px 14px;gap:10px;}   /* v2.6.1 — venstre 14, høyre 20 (luft til download); gap 14→10 */
+/* 2026-10-27 — BAR må alltid dekke sitt eget innhold. Når kundens beholder er smalere
+   enn cfg.width (feiing: 560 px beholder, 762 px design) vokser baren til innholdsbredden
+   i stedet for at utilbar (| Print A- A+ Del) henger utenfor bakgrunn/border.
+   Kun ≥481 px — mobil (≤480) bryter til 2 rader og skal fortsatt kunne krympe. */
+.qte.layout-bar:not(.qte-compact){min-width:max-content;}   /* v2.9: kompakt (mobil/smal spalte) via klasse, ikke viewport */
 
 /* ─── v2.8 MOBIL ≤480px: 2-rads kort-arrangement for BÅDE bar (override) og card (Auto) ─── */
-@media (max-width: 480px){
+/* v2.9 — Kompakt-arrangementet styres av klassen .qte-compact (settes i JS: mobil ≤480 px,
+   ELLER Bar som ikke får plass i beholderen — nettbrett/smale spalter, jf. gravsteinbutikken 4.11.2026). */
   /* Sikring — cap mobil-bredde (maks 448) + sentrert, uansett kundens desktop-width. */
-  .qte{margin-left:auto !important;margin-right:auto !important;}   /* sentrert; maks-bredde settes i JS (min(cfg.width,448)) */
+.qte.qte-compact{margin-left:auto !important;margin-right:auto !important;}   /* sentrert; maks-bredde settes i JS (min(cfg.width,448)) */
   /* Boks: pent 2-rads kort (Auto-Card = bar→card, samt override-bar). Auto-høyde m/clamp. */
-  .qte.layout-bar, .qte.layout-card{
-    flex-wrap:wrap;gap:8px;row-gap:12px;padding:12px 14px;
-    height:auto !important;min-height:130px;max-height:220px;
-    border-radius:18px !important;align-content:center;
-  }
+.qte.qte-compact.layout-bar, .qte.qte-compact.layout-card{
+  flex-wrap:wrap;gap:8px;row-gap:12px;padding:12px 14px;
+  height:auto !important;min-height:130px;max-height:220px;
+  border-radius:18px !important;align-content:center;
+}
   /* Rad 1: play + spektrum + tid + hastighet
      (hastighet flyttet hit fra rad 2 — bytte med lang for bedre høyde-balanse
-     på mobile-auto per design-feedback 2026-06-12) */
-  .qte .qte-play{order:1;}
+   på mobile-auto per design-feedback 2026-06-12) */
+.qte.qte-compact .qte-play{order:1;}
   /* Synth: flex:1 fyller resten av rad 1. Speed kommer rett etter time
      (ingen margin-left:auto — det forårsaket wrap til ny rad på smal mobil). */
-  .qte .qte-synth{order:2;flex:1 1 40px;min-width:0;margin:0 4px;}
-  .qte .qte-time{order:3;flex-shrink:0;}
-  .qte .qte-speed{order:4;flex-shrink:0;}
+.qte.qte-compact .qte-synth{order:2;flex:1 1 40px;min-width:0;margin:0 4px;}
+.qte.qte-compact .qte-time{order:3;flex-shrink:0;}
+.qte.qte-compact .qte-speed{order:4;flex-shrink:0;}
   /* Tvunget rad-brekk via pseudo-element */
-  .qte.layout-bar::after,.qte.layout-card::after{content:"";flex-basis:100%;height:0;order:5;}
+.qte.qte-compact.layout-bar::after,.qte.qte-compact.layout-card::after{content:"";flex-basis:100%;height:0;order:5;}
   /* Rad 2: flagg + stemme + volum + les + nedlasting
      (flagg flyttet hit fra rad 1 — kommer rett før kjønn-toggle) */
-  .qte .qte-lang-pair,.qte .qte-lang-wrap{order:6;flex-shrink:0;margin-left:0;}
-  .qte .qte-voice{order:7;}
-  .qte .qte-vol{order:8;}
+.qte.qte-compact .qte-lang-pair,.qte.qte-compact .qte-lang-wrap{order:6;flex-shrink:0;margin-left:0;}
+.qte.qte-compact .qte-voice{order:7;}
+.qte.qte-compact .qte-vol{order:8;}
   /* Q-Text + Download høyrejustert som gruppe — design-feedback 2026-06-12:
-     bredde-variasjoner på utility-bar gjorde perfekt høyrejustert Share
-     pirkete. Løsning: Q-Text + Download til høyre, Share venstrejustert. */
-  .qte .qte-tx-trigger{order:9;margin-left:auto;}
-  .qte .qte-download{order:10;}
+   bredde-variasjoner på utility-bar gjorde perfekt høyrejustert Share
+   pirkete. Løsning: Q-Text + Download til høyre, Share venstrejustert. */
+.qte.qte-compact .qte-tx-trigger{order:9;margin-left:auto;}
+.qte.qte-compact .qte-download{order:10;}
   /* Skjul body-tekst + engine-badge på mobil (ingen plass) */
-  .qte .qte-body{display:none;}
-  .qte .qte-engine-badge{display:none;}
+.qte.qte-compact .qte-body{display:none;}
+.qte.qte-compact .qte-engine-badge{display:none;}
   /* Utility-bar bryter til egen rad nederst hvis aktivert */
-  .qte .qte-utilbar{order:11;flex-basis:100%;justify-content:flex-start;}
-}
+.qte.qte-compact .qte-utilbar{order:11;flex-basis:100%;justify-content:flex-start;}
 
 /* Play button */
 .qte-play{
@@ -271,6 +278,13 @@
 /* Smal-mobil (≤360px): krympe panel til 240px og fall til 5 kolonner.
    Default 280px overflower venstre kant siden ankeret står helt høyre
    og parent-wrappen er smalere enn panelet. */
+/* 2026-10-27 — Mobil ≤480: 2-rads-layouten (v2.8) setter flagg-knappen HELT TIL VENSTRE på
+   rad 2, så right:0-ankeret (laget for flagg øverst til høyre) åpnet panelet mot venstre
+   og utenfor skjermen (feiing: kun 2 av 7 flagg synlige). Anker venstre + viewport-clamp. */
+@media (max-width: 480px){
+  .qte-langpanel{left:0;right:auto;max-width:calc(100vw - 24px);}
+  .qte-langpanel--grid{max-width:min(280px, calc(100vw - 24px));}
+}
 @media (max-width: 360px){
   .qte-langpanel--grid{
     width:240px;
@@ -668,6 +682,25 @@
 .qte-tx-toast[data-kind="error"]{background:#b91c1c;}
 .qte-tx-toast[data-kind="ok"]{background:#15803d;}
 
+/* v2.9.1 — utility-bar-Print: ren artikkel skrives ut fra samme side (ingen ny fane). */
+#qte-print-root{display:none;}
+@media print{
+  html.qte-printing body > *:not(#qte-print-root){display:none !important;}
+  html.qte-printing, html.qte-printing body{background:#fff !important;margin:0 !important;padding:0 !important;}
+  html.qte-printing #qte-print-root{display:block !important;color:#15171a;font-family:Georgia,"Times New Roman",serif;line-height:1.62;font-size:12pt;}
+  #qte-print-root *{box-sizing:border-box;}
+  #qte-print-root .qt-head{border-bottom:2px solid var(--qt-accent,#2F6697);padding-bottom:14px;margin-bottom:26px;}
+  #qte-print-root .qt-title{font-size:1.85rem;line-height:1.2;margin:0 0 8px;font-weight:700;color:#15171a;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;}
+  #qte-print-root .qt-src{font-size:.8rem;color:#5b6470;word-break:break-all;font-family:-apple-system,Segoe UI,Roboto,sans-serif;}
+  #qte-print-root .qt-body{font-size:1.02rem;}
+  #qte-print-root .qt-body h1,#qte-print-root .qt-body h2,#qte-print-root .qt-body h3{font-family:-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.25;}
+  #qte-print-root .qt-body img{max-width:100%;height:auto;}
+  #qte-print-root a{color:#15171a;text-decoration:none;}
+  #qte-print-root .qt-foot{margin-top:34px;padding-top:16px;border-top:1px solid #d9dde2;font-family:-apple-system,Segoe UI,Roboto,sans-serif;font-size:.82rem;color:#5b6470;}
+  #qte-print-root .qt-author{font-weight:600;color:#2a2f36;}
+  #qte-print-root .qt-brand{margin-top:10px;font-size:.72rem;color:#8a929c;text-transform:uppercase;letter-spacing:.05em;}
+}
+
 @media print{
   /* Isoler KUN når Q-Text-modalen er åpen (body.qte-tx-open). Uten gating ble
      ALL window.print() (f.eks. utility-bar-Print med modal LUKKET) blank fordi
@@ -711,7 +744,53 @@
     es:{name:'Español',iso:'es'},    it:{name:'Italiano',iso:'it'},
     nl:{name:'Nederlands',iso:'nl'}, pl:{name:'Polski',iso:'pl'},
     pt:{name:'Português',iso:'pt'},  is:{name:'Íslenska',iso:'is'},
-    fo:{name:'Føroyskt',iso:'fo'},
+    fo:{name:'Føroyskt',iso:'fo'},   lt:{name:'Lietuvių',iso:'lt'},
+    lv:{name:'Latviešu',iso:'lv'},   uk:{name:'Українська',iso:'ua'},
+    ro:{name:'Română',iso:'ro'},     cs:{name:'Čeština',iso:'cz'},
+    sk:{name:'Slovenčina',iso:'sk'}, sl:{name:'Slovenščina',iso:'si'},
+    hu:{name:'Magyar',iso:'hu'},     bg:{name:'Български',iso:'bg'},
+    tr:{name:'Türkçe',iso:'tr'},     el:{name:'Ελληνικά',iso:'gr'},
+    'pt-br':{name:'Português (BR)',iso:'br'},
+    et:{name:'Eesti',iso:'ee'},
+    ru:{name:'Русский',iso:'ru'},
+    hr:{name:'Hrvatski',iso:'hr'},
+    bs:{name:'Bosanski',iso:'ba'},
+    sq:{name:'Shqip',iso:'al'},
+    mk:{name:'Македонски',iso:'mk'},
+    mt:{name:'Malti',iso:'mt'},
+    ga:{name:'Gaeilge',iso:'ie'},
+    cy:{name:'Cymraeg',iso:'gb-wls'},
+    ca:{name:'Català',iso:'es-ct'},
+    ka:{name:'ქართული',iso:'ge'},
+    hy:{name:'Հայերեն',iso:'am'},
+    az:{name:'Azərbaycan',iso:'az'},
+    kk:{name:'Қазақ',iso:'kz'},
+    uz:{name:'Oʻzbek',iso:'uz'},
+    mn:{name:'Монгол',iso:'mn'},
+    ar:{name:'العربية',iso:'sa'},
+    fa:{name:'فارسی',iso:'ir'},
+    he:{name:'עברית',iso:'il'},
+    ur:{name:'اردو',iso:'pk'},
+    ps:{name:'پښتو',iso:'af'},
+    so:{name:'Soomaali',iso:'so'},
+    am:{name:'አማርኛ',iso:'et'},
+    sw:{name:'Kiswahili',iso:'ke'},
+    af:{name:'Afrikaans',iso:'za'},
+    hi:{name:'हिन्दी',iso:'in'},
+    bn:{name:'বাংলা',iso:'bd'},
+    ne:{name:'नेपाली',iso:'np'},
+    si:{name:'සිංහල',iso:'lk'},
+    vi:{name:'Tiếng Việt',iso:'vn'},
+    th:{name:'ไทย',iso:'th'},
+    fil:{name:'Filipino',iso:'ph'},
+    id:{name:'Bahasa Indonesia',iso:'id'},
+    ms:{name:'Bahasa Melayu',iso:'my'},
+    km:{name:'ខ្មែរ',iso:'kh'},
+    lo:{name:'ລາວ',iso:'la'},
+    my:{name:'မြန်မာ',iso:'mm'},
+    zh:{name:'中文',iso:'cn'},
+    ja:{name:'日本語',iso:'jp'},
+    ko:{name:'한국어',iso:'kr'},
   };
 
   const ENGINE_SHORT = { azure:'Azure', voxtral:'Voxtral', kokoro:'Kokoro', piper:'Piper' };
@@ -849,7 +928,7 @@
     this.root  = root;
     this.audio = new Audio();
     this.audio.crossOrigin = 'anonymous';   // required for the Web Audio analyser (audio is served CORS *)
-    this.audio.preload = 'metadata';
+    this.audio.preload = 'none';   // v2.9.1: nothing is fetched until the reader touches the player
     // Cross-browser pitch preservation when playbackRate != 1 (Spotify-like)
     this.audio.preservesPitch = true;
     this.audio.mozPreservesPitch = true;
@@ -923,11 +1002,29 @@
     this._creditOn = !!(cfg.credit || String(cfg.tts_tier || '').toLowerCase() === 'free');
     this._render();
     this._bindAudio();
+    this._fitLayout();          // v2.9 — Bar som ikke får plass i beholderen → kompakt Card (synkront, før paint)
+    this._observeContainer();
     this._maybeCredit();
 
     const srcUrl = this._currentUrl();
     if (srcUrl){
       this.audio.src = srcUrl;
+    }
+    // v2.9.1: fetch duration/metadata on first interaction (hover, touch, keyboard focus)
+    // instead of at page load — a page view alone makes no request to the audio host.
+    {
+      const _self = this;
+      const _warm = function(){
+        if (_self._warmed) return;
+        _self._warmed = true;
+        try {
+          _self.audio.preload = 'metadata';
+          if (_self.audio.src && _self.audio.paused && _self.audio.readyState === 0) _self.audio.load();
+        } catch(_){}
+      };
+      ['pointerenter', 'touchstart', 'focusin'].forEach(function(ev){
+        root.addEventListener(ev, _warm, { once: true, passive: true });
+      });
     }
     // v2.4: do NOT poll/generate on load. TTS is triggered only when a reader
     // actually clicks play/download (or switches lang/voice) — see _bindControls.
@@ -953,18 +1050,8 @@
         };
         const _onBp = function(){
           if (!_self.root || !_self.root.isConnected) { _detach(); return; }
-          _self.cfg = _self._resolveCfg();                       // re-flett device-config for ny viewport
-          const _wasPlaying = !_self.audio.paused;
-          _self._render();
-          if (_self._els) {
-            if (_wasPlaying) {                                   // gjenopprett spille-visning etter DOM-rebuild
-              if (_self._els.glyph) _self._els.glyph.innerHTML = PAUSE_GLYPH;
-              _self.root.classList.add('is-playing');
-            }
-            if (_self._els.dur && isFinite(_self.audio.duration)) {
-              _self._els.dur.textContent = formatTime(_self.audio.duration);
-            }
-          }
+          _self._rerender(true);                                 // re-flett device-config for ny viewport
+          _self._fitLayout();
         };
         _mqls.forEach(function(mq){
           if (mq.addEventListener) mq.addEventListener('change', _onBp);
@@ -980,6 +1067,7 @@
   QtaleEmbedPlayer.prototype._device = function(){ return this._dev || 'desktop'; };
   QtaleEmbedPlayer.prototype._maybeCredit = function(){
     if (this._creditOn || this._creditChecked) return;
+    if (String(ASSETS.credit_lookup) === '0') return;   // v2.9.1: the plugin already told us the plan (cfg.tts_tier) — no lookup
     let slug = '';
     const scan = (u) => { const m = typeof u === 'string' && u.match(/\/audio\/([a-z0-9-]+)\//i); if (m && !slug) slug = m[1].toLowerCase(); };
     Object.keys(this.audioByLang || {}).forEach(l => {
@@ -997,6 +1085,74 @@
       this._creditOn = true;
       if (!this.root.querySelector('.qte-credit')) this.root.insertAdjacentHTML('beforeend', CREDIT_HTML);
     });
+  };
+
+  // v2.9 — data-layout="auto|bar|card" på host-elementet (kunden styrer selv; default auto).
+  QtaleEmbedPlayer.prototype._layoutMode = function(){
+    const v = ((this.root && this.root.getAttribute('data-layout')) || 'auto').toLowerCase();
+    return (v === 'bar' || v === 'card') ? v : 'auto';
+  };
+
+  // v2.9 — Re-render som bevarer avspillingstilstand (brytepunkt, container-tilpasning).
+  QtaleEmbedPlayer.prototype._rerender = function(remerge){
+    if (remerge) this.cfg = this._resolveCfg();
+    const wasPlaying = !this.audio.paused;
+    this._render();
+    if (this._els) {
+      if (wasPlaying) {                                          // gjenopprett spille-visning etter DOM-rebuild
+        if (this._els.glyph) this._els.glyph.innerHTML = PAUSE_GLYPH;
+        this.root.classList.add('is-playing');
+      }
+      if (this._els.dur && isFinite(this.audio.duration)) this._els.dur.textContent = formatTime(this.audio.duration);
+    }
+  };
+
+  // v2.9 — Container-tilpasning (gravsteinbutikken 4.11.2026): layout velges etter BEHOLDERENS
+  // bredde, ikke bare skjermbredden. En Bar er ~640 px med verktøylinje; på nettbrett, telefon på
+  // tvers (481–1024 px) og i smale spalter stakk den ut av innholdet. Måles synkront rett etter
+  // render (før paint → ingen blink): Bar bredere enn forelderen → kompakt Card (.qte-compact).
+  // ResizeObserver på forelderen går tilbake til Bar når det blir plass. Aldri mens den spiller —
+  // byttet utsettes til pause/ended. ≤480-regelen (mobil) gjelder i tillegg som før.
+  // Skrus av med data-layout="bar|card" og i designer-preview (data-preview-device).
+  QtaleEmbedPlayer.prototype._fitLayout = function(){
+    const root = this.root, parent = root && root.parentElement;
+    if (!parent || !root.isConnected) return;
+    if (this._layoutMode() !== 'auto' || root.hasAttribute('data-preview-device')) return;
+    if (this._dev === 'mobile' || (this.cfg && this.cfg.layout === 'card')) { this._fitCard = false; return; }
+    if (!this.audio.paused) { this._fitPending = true; return; }
+    this._fitPending = false;
+    let avail = parent.clientWidth;
+    try {
+      const cs = getComputedStyle(parent);
+      avail -= (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    } catch(_){}
+    if (!(avail > 0)) return;
+    const measure = () => root.offsetWidth;                      // Bar: min-width:max-content → innholdsbredden
+    if (!this._fitCard) {
+      const need = measure();
+      if (need > avail + 1) { this._fitCard = true; this._fitNeed = need; this._rerender(false); }
+    } else if (avail >= (this._fitNeed || 0)) {
+      this._fitCard = false; this._rerender(false);              // prøv Bar igjen …
+      const need = measure();
+      if (need > avail + 1) { this._fitCard = true; this._fitNeed = need; this._rerender(false); }  // … fikk ikke plass likevel
+    }
+  };
+
+  QtaleEmbedPlayer.prototype._observeContainer = function(){
+    const self = this; let raf = null;
+    const tick = function(){
+      if (!self.root || !self.root.isConnected) { try { if (self._ro) self._ro.disconnect(); } catch(_){} return; }
+      if (raf) return;
+      raf = requestAnimationFrame(function(){ raf = null; self._fitLayout(); });
+    };
+    try {
+      if (typeof ResizeObserver === 'function' && this.root.parentElement) {
+        this._ro = new ResizeObserver(tick);
+        this._ro.observe(this.root.parentElement);
+      } else {
+        window.addEventListener('resize', tick);
+      }
+    } catch(_){}
   };
 
   QtaleEmbedPlayer.prototype._resolveCfg = function(){
@@ -1058,13 +1214,20 @@
     if (layout === 'bar' && !cfg.mobile_override && this._dev === 'mobile') {
       layout = 'card';
     }
+    // v2.9 — data-layout="auto|bar|card" på host-elementet lar kunden styre layouten selv.
+    // Auto: en Bar som ikke får plass i beholderen (målt i _fitLayout) rendres som kompakt Card.
+    const mode = this._layoutMode();
+    if (mode === 'card') layout = 'card';
+    else if (mode === 'bar') layout = 'bar';
+    else if (layout === 'bar' && this._fitCard) layout = 'card';
+    const compact = (this._dev === 'mobile') || (mode === 'auto' && !!this._fitCard);
     const utilOn = !!cfg.utilbar;                                     // utility-bar addon
     const synthOn = !!cfg.synth_on && !(utilOn && layout === 'bar');  // BAR+utility: synth ofres for plass
     const synthCol = cfg.synth_color || '#00E5FF';
     const showTimer = cfg.timer_on !== false;     // default ON (back-compat)
 
     // Container styling from design config
-    this.root.className = `qte layout-${layout}${cfg.shadow ? ' qte-shadow' : ''}${utilOn && layout === 'card' ? ' qte-has-utilbar' : ''}`;
+    this.root.className = `qte layout-${layout}${compact ? ' qte-compact' : ''}${cfg.shadow ? ' qte-shadow' : ''}${utilOn && layout === 'card' ? ' qte-has-utilbar' : ''}`;
     const st = this.root.style;
     st.setProperty('--qte-accent', accent);      // speed gauge/slider
     st.setProperty('--qte-vol-accent', accent);  // volume slider/icon
@@ -1074,7 +1237,7 @@
     if (cfg.width)  st.maxWidth = parseInt(cfg.width, 10) + 'px';
     // Mobil-cap: spilleren aldri bredere enn 448 på mobil, men respekterer en mindre valgt
     // bredde (egen mobil-design). min(cfg.width, 448) — erstatter gammel CSS !important-cap.
-    if (this._dev === 'mobile') st.maxWidth = Math.min(parseInt(cfg.width, 10) || 448, 448) + 'px';
+    if (compact) st.maxWidth = Math.min(parseInt(cfg.width, 10) || 448, 448) + 'px';
     if (cfg.width)  st.width    = '100%';
     if (cfg.height) {                                    // høyde-grenser per layout
       let _h = parseInt(cfg.height, 10);
@@ -1603,8 +1766,9 @@
     return html ? { bodyHtml: html, meta: { title: document.title || '' } } : null;
   };
 
-  // Bygg frittstående printervennlig HTML-dokument (ren artikkel + branded chrome).
-  QtaleEmbedPlayer.prototype._buildPrintDoc = function(bodyHtml, meta){
+  // Bygg printervennlig artikkel-node (ren artikkel + branded topp/bunn). v2.9.1: en vanlig
+  // DOM-node som skrives ut fra SAMME side via @media print — ikke et eget dokument i ny fane.
+  QtaleEmbedPlayer.prototype._buildPrintNode = function(bodyHtml, meta){
     meta = meta || {};
     const esc = (s) => this._txEscape(String(s == null ? '' : s));
     const title     = meta.title || document.title || 'Artikkel';
@@ -1614,64 +1778,54 @@
     const date      = meta.published_human || meta.date || '';
     const brand     = (this.root.dataset.pdfBrand || 'qtale.no');
     const lang      = this._txCurrentLang || this.sourceLang || 'no';
-    const accent    = (this.cfg && (this.cfg.accent_dark || this.cfg.accent)) || '#2F6697';
-    const css =
-      '*{box-sizing:border-box}'
-      + 'html,body{margin:0;padding:0;background:#fff;color:#15171a;'
-      + 'font-family:Georgia,"Times New Roman",serif;line-height:1.62;}'
-      + '.qt-wrap{max-width:720px;margin:0 auto;padding:38px 30px 60px;}'
-      + '.qt-head{border-bottom:2px solid ' + accent + ';padding-bottom:14px;margin-bottom:26px;}'
-      + '.qt-title{font-size:1.85rem;line-height:1.2;margin:0 0 8px;font-weight:700;'
-      + 'font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;}'
-      + '.qt-src{font-size:.8rem;color:#5b6470;word-break:break-all;'
-      + 'font-family:-apple-system,Segoe UI,Roboto,sans-serif;}'
-      + '.qt-src a{color:' + accent + ';text-decoration:none;}'
-      + '.qt-body{font-size:1.02rem;}'
-      + '.qt-body h1,.qt-body h2,.qt-body h3{font-family:-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.25;}'
-      + '.qt-body img{max-width:100%;height:auto;}'
-      + '.qt-body a{color:' + accent + ';}'
-      + '.qt-foot{margin-top:34px;padding-top:16px;border-top:1px solid #d9dde2;'
-      + 'font-family:-apple-system,Segoe UI,Roboto,sans-serif;font-size:.82rem;color:#5b6470;}'
-      + '.qt-author{font-weight:600;color:#2a2f36;}'
-      + '.qt-brand{margin-top:10px;font-size:.72rem;color:#8a929c;text-transform:uppercase;letter-spacing:.05em;}'
-      + '@media print{.qt-wrap{padding:0;max-width:none;} a{color:#15171a;text-decoration:none;} @page{margin:18mm 16mm;}}';
+    const accent    = (this.cfg && (this.cfg.tx_accent_light || this.cfg.accent_dark || this.cfg.accent)) || '#2F6697';   // print = lys bakgrunn
     const headSrc = permalink
       ? '<div class="qt-src"><a href="' + esc(permalink) + '">' + esc(permalink) + '</a></div>' : '';
-    let foot = '';
-    if (author || role || date){
-      foot = '<div class="qt-foot">'
-        + (author ? '<div class="qt-author">' + esc(author) + '</div>' : '')
-        + (role ? '<div>' + esc(role) + '</div>' : '')
-        + (date ? '<div>Publisert ' + esc(date) + '</div>' : '')
-        + '<div class="qt-brand">' + esc(brand) + '</div></div>';
-    } else {
-      foot = '<div class="qt-foot"><div class="qt-brand">' + esc(brand) + '</div></div>';
-    }
-    return '<!doctype html><html lang="' + esc(lang) + '"><head><meta charset="utf-8">'
-      + '<meta name="viewport" content="width=device-width,initial-scale=1">'
-      + '<title>' + esc(title) + '</title><style>' + css + '</style></head><body><div class="qt-wrap">'
-      + '<header class="qt-head"><h1 class="qt-title">' + esc(title) + '</h1>' + headSrc + '</header>'
-      + '<main class="qt-body">' + bodyHtml + '</main>' + foot + '</div>'
-      + '<scr' + 'ipt>window.addEventListener("load",function(){setTimeout(function(){try{window.focus();window.print();}catch(e){}},350);});</scr' + 'ipt>'
-      + '</body></html>';
+    const foot = '<div class="qt-foot">'
+      + (author ? '<div class="qt-author">' + esc(author) + '</div>' : '')
+      + (role ? '<div>' + esc(role) + '</div>' : '')
+      + (date ? '<div>Publisert ' + esc(date) + '</div>' : '')
+      + '<div class="qt-brand">' + esc(brand) + '</div></div>';
+    const node = document.createElement('div');
+    node.id = 'qte-print-root';
+    node.setAttribute('lang', lang);
+    node.setAttribute('aria-hidden', 'true');
+    if (/^#[0-9a-f]{3,8}$/i.test(String(accent))) node.style.setProperty('--qt-accent', accent);
+    node.innerHTML = '<div class="qt-wrap">'
+      + '<div class="qt-head"><h1 class="qt-title">' + esc(title) + '</h1>' + headSrc + '</div>'
+      + '<div class="qt-body">' + bodyHtml + '</div>' + foot + '</div>';
+    return node;
   };
 
-  // Q-Tools Print → printervennlig frittstående dokument (ny fane), ikke hele siden.
+  // Q-Tools Print → skriv ut ren artikkel fra samme side: noden legges i <body>, alt annet
+  // skjules i @media print (html.qte-printing), og noden fjernes igjen etter utskrift.
   QtaleEmbedPlayer.prototype._utilPrint = function(){
     const self = this;
     const lang = this.sourceLang || 'no';
-    const win = window.open('', '_blank');   // åpne SYNKRONT (unngå popup-blokk)
     this._collectArticleHTML(lang).then(res => {
       if (!res || !res.bodyHtml){
-        if (win){ try { win.close(); } catch(_){} }
         try { window.print(); } catch(_){}   // fallback: vanlig sideutskrift
         return;
       }
-      const doc = self._buildPrintDoc(res.bodyHtml, res.meta);
-      if (win){ win.document.open(); win.document.write(doc); win.document.close(); }
-      else { try { window.print(); } catch(_){} }
+      const old = document.getElementById('qte-print-root');
+      if (old) old.remove();
+      const node = self._buildPrintNode(res.bodyHtml, res.meta);
+      const html = document.documentElement;
+      let cleaned = false;
+      const cleanup = function(){
+        if (cleaned) return;
+        cleaned = true;
+        window.removeEventListener('afterprint', cleanup);
+        html.classList.remove('qte-printing');
+        node.remove();
+      };
+      document.body.appendChild(node);
+      html.classList.add('qte-printing');
+      window.addEventListener('afterprint', cleanup);
+      setTimeout(function(){
+        try { window.print(); } catch(_){ cleanup(); }
+      }, 60);
     }).catch(() => {
-      if (win){ try { win.close(); } catch(_){} }
       try { window.print(); } catch(_){}
     });
   };
@@ -1724,7 +1878,6 @@
     if (navigator.share){ navigator.share({ title, url }).catch(()=>{}); return; }
     const done = () => { if (btn){ const o = btn.innerHTML; btn.classList.add('is-copied'); setTimeout(()=>{ btn.classList.remove('is-copied'); }, 1400); } };
     if (navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(url).then(done).catch(()=>{}); }
-    else { try { const t=document.createElement('textarea'); t.value=url; document.body.appendChild(t); t.select(); document.execCommand('copy'); document.body.removeChild(t); done(); } catch(_){} }
   };
 
   // Speedometer gauge SVG — needle points by rate (0.5×→left, 1.25×→up, 2×→right).
@@ -1896,27 +2049,30 @@
   };
 
   QtaleEmbedPlayer.prototype._bindAudio = function(){
-    const els = this._els;
+    // v2.9 — IKKE fang this._els her: _render() bytter elementene (brytepunkt/container-fit),
+    // og lytterne må alltid treffe de levende.
     const a = this.audio;
     a.addEventListener('play',  () => {
-      if (els.glyph) els.glyph.innerHTML = PAUSE_GLYPH;
-      els.play.setAttribute('aria-label','Pause'); this.root.classList.add('is-playing');
+      if (this._els.glyph) this._els.glyph.innerHTML = PAUSE_GLYPH;
+      this._els.play.setAttribute('aria-label','Pause'); this.root.classList.add('is-playing');
       this._ensureAnalyser();
       if (!this._rafId) this._rafId = requestAnimationFrame(() => this._spectrum());
     });
     a.addEventListener('pause', () => {
-      if (els.glyph) els.glyph.innerHTML = this._playGlyphHTML;
-      els.play.setAttribute('aria-label','Play'); this.root.classList.remove('is-playing');
+      if (this._els.glyph) this._els.glyph.innerHTML = this._playGlyphHTML;
+      this._els.play.setAttribute('aria-label','Play'); this.root.classList.remove('is-playing');
       if (this._rafId){ cancelAnimationFrame(this._rafId); this._rafId = null; }
       this._resetSynth();
+      if (this._fitPending) this._fitLayout();                   // v2.9 — utsatt container-tilpasning
     });
     a.addEventListener('ended', () => {
-      this.root.classList.remove('is-playing'); if (els.glyph) els.glyph.innerHTML = this._playGlyphHTML;
+      this.root.classList.remove('is-playing'); if (this._els.glyph) this._els.glyph.innerHTML = this._playGlyphHTML;
       if (this._rafId){ cancelAnimationFrame(this._rafId); this._rafId = null; }
       this._resetSynth();
+      if (this._fitPending) this._fitLayout();
     });
-    a.addEventListener('loadedmetadata', () => { if (els.dur) els.dur.textContent = formatTime(a.duration); a.playbackRate = this.playRate; a.preservesPitch = true; });
-    a.addEventListener('timeupdate', () => { if (els.now) els.now.textContent = formatTime(a.currentTime); });
+    a.addEventListener('loadedmetadata', () => { if (this._els.dur) this._els.dur.textContent = formatTime(a.duration); a.playbackRate = this.playRate; a.preservesPitch = true; });
+    a.addEventListener('timeupdate', () => { if (this._els.now) this._els.now.textContent = formatTime(a.currentTime); });
     a.addEventListener('error', () => { this.root.classList.remove('is-loading'); });
   };
 
@@ -2012,7 +2168,10 @@
   // ────────────────────────────────────────────────────────────────
   const TX_LANG_NAMES = { no:'Norsk', nb:'Norsk', nn:'Nynorsk', en:'English', sv:'Svenska', da:'Dansk',
     fi:'Suomi', de:'Deutsch', fr:'Français', es:'Español', it:'Italiano', nl:'Nederlands',
-    pl:'Polski', pt:'Português', is:'Íslenska', fo:'Føroyskt', se:'Sámegiella' };
+    pl:'Polski', pt:'Português', lv:'Latviešu', lt:'Lietuvių', is:'Íslenska', fo:'Føroyskt', se:'Sámegiella',
+    uk:'Українська', ro:'Română', cs:'Čeština', sk:'Slovenčina', sl:'Slovenščina', hu:'Magyar', bg:'Български',
+    tr:'Türkçe', el:'Ελληνικά', 'pt-br':'Português (BR)',
+    et:'Eesti', ru:'Русский', hr:'Hrvatski', bs:'Bosanski', sq:'Shqip', mk:'Македонски', mt:'Malti', ga:'Gaeilge', cy:'Cymraeg', ca:'Català', ka:'ქართული', hy:'Հայերեն', az:'Azərbaycan', kk:'Қазақ', uz:'Oʻzbek', mn:'Монгол', ar:'العربية', fa:'فارسی', he:'עברית', ur:'اردو', ps:'پښتو', so:'Soomaali', am:'አማርኛ', sw:'Kiswahili', af:'Afrikaans', hi:'हिन्दी', bn:'বাংলা', ne:'नेपाली', si:'සිංහල', vi:'Tiếng Việt', th:'ไทย', fil:'Filipino', id:'Bahasa Indonesia', ms:'Bahasa Melayu', km:'ខ្មែរ', lo:'ລາວ', my:'မြန်မာ', zh:'中文', ja:'日本語', ko:'한국어' };
   // v2.7 — modal UI-tooltips følger VALGT oversettelses-språk (ikke sidens språk).
   // Default-visning EN → engelske tooltips; bytt til Norsk → norske. Fallback: en, så no.
   const TX_UI_I18N = {
@@ -2034,7 +2193,11 @@
     return TX_UI_I18N[norm] || TX_UI_I18N.en;
   }
   const TX_LANG_ISO = { no:'no', nb:'no', nn:'no', en:'gb', sv:'se', da:'dk', fi:'fi', de:'de', fr:'fr',
-    es:'es', it:'it', nl:'nl', pl:'pl', pt:'pt', is:'is', fo:'fo', se:'no' };
+    es:'es', it:'it', nl:'nl', pl:'pl', pt:'pt', is:'is', fo:'fo', lv:'lv', lt:'lt', se:'no', uk:'ua', ro:'ro',
+    cs:'cz', sk:'sk', sl:'si', hu:'hu', bg:'bg', tr:'tr', el:'gr', 'pt-br':'br',
+    et:'ee', ru:'ru', hr:'hr', bs:'ba', sq:'al', mk:'mk', mt:'mt', ga:'ie', cy:'gb-wls', ca:'es-ct', ka:'ge', hy:'am', az:'az', kk:'kz', uz:'uz', mn:'mn', ar:'sa', fa:'ir', he:'il', ur:'pk', ps:'af', so:'so', am:'et', sw:'ke', af:'za', hi:'in', bn:'bd', ne:'np', si:'lk', vi:'vn', th:'th', fil:'ph', id:'id', ms:'my', km:'kh', lo:'la', my:'mm', zh:'cn', ja:'jp', ko:'kr' };
+  // 2026-10-28 — høyre-til-venstre-språk i Q-Text-modalen (arabisk, persisk, hebraisk, urdu, pashto)
+  const TX_RTL = new Set(['ar','fa','he','ur','ps']);
   function _txFlagImg(lang){
     const iso = TX_LANG_ISO[lang] || lang;
     return `<img src="${FLAG_BASE}${iso}.svg" alt="" loading="lazy">`;
@@ -2255,8 +2418,12 @@
     const accent = (this.cfg && (this.cfg.accent_dark || this.cfg.accent_light)) || '#e85124';
     if (this._txDialog){
       // v2.7.4 — lyst tema bruker accenten direkte; mørkt tema bruker kontrast-trygg variant.
-      this._txDialog.style.setProperty('--qte-accent-l', accent);
-      this._txDialog.style.setProperty('--qte-accent-d', _qteDarkSafeAccent(accent));
+      // 2026-10-28 — egen modal-aksent fra Player Design (tx_accent_light/_dark) går foran;
+      // tom/udefinert = som før (spillerens aksent). Nils: gul spiller-aksent ga for lite kontrast i lys modal.
+      const txL = (this.cfg && this.cfg.tx_accent_light) || accent;
+      const txD = (this.cfg && this.cfg.tx_accent_dark)  || _qteDarkSafeAccent(accent);
+      this._txDialog.style.setProperty('--qte-accent-l', txL);
+      this._txDialog.style.setProperty('--qte-accent-d', txD);
     }
     wrap.hidden = false;
     document.addEventListener('keydown', this._txKeyHandler);
@@ -2416,6 +2583,11 @@
   QtaleEmbedPlayer.prototype._renderTxBody = function(html){
     this._txLoading.hidden = true;
     this._txContent.innerHTML = html;
+    try {
+      const _l = this._txCurrentLang || this.sourceLang || '';
+      this._txContent.setAttribute('dir', TX_RTL.has(_l) ? 'rtl' : 'ltr');
+      if (_l) this._txContent.setAttribute('lang', _l);
+    } catch(_){}
   };
 
   QtaleEmbedPlayer.prototype._txEscape = function(s){
@@ -2485,13 +2657,8 @@
     }
     else if (action === 'copy'){
       const text = this._txContent.innerText || this._txContent.textContent || '';
-      try {
-        navigator.clipboard.writeText(text).then(() => self._txFlashTool('copy', '✓'));
-      } catch(_){
-        // Fallback
-        const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta);
-        ta.select(); try { document.execCommand('copy'); } catch(_){}
-        ta.remove(); self._txFlashTool('copy', '✓');
+      if (navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(text).then(() => self._txFlashTool('copy', '✓')).catch(()=>{});
       }
     }
     else if (action === 'share'){

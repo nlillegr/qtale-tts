@@ -4,7 +4,7 @@ Tags: text-to-speech, tts, accessibility, audio, podcast
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.9.0
+Stable tag: 2.9.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -120,6 +120,12 @@ This plugin is a client for the Q-Tale text-to-speech service, operated by Activ
 * If you configure FTP, SFTP, Amazon S3, Wasabi, Cloudflare R2 or Backblaze B2 under Settings → Q-Tale TTS → Cloud Storage, Q-Tale's servers upload MP3 files older than the configured age to that backend once a day. This is your storage; the plugin only passes your credentials to Q-Tale.
 
 == Changelog ==
+
+= 2.9.1 =
+* A page view no longer makes any request to qtale.no: audio metadata (duration) is fetched when the reader first hovers, touches or focuses the player, and the plan lookup from the browser is gone (the plugin already knows the plan).
+* Print (reader utility bar) prints the clean article from the same page. No pop-up window, no `document.write`, no generated script tag — patterns that some antivirus products flag heuristically.
+* Clipboard actions use the asynchronous Clipboard API only.
+* Player layout follows the width of its container (a Bar that does not fit becomes a compact Card), and 69 flag icons are bundled.
 
 = 2.9.0 =
 * Nothing is gated any more: all 13 player designs, the per-post player picker, Dual Player, the reader utility bar (print/PDF) and the translation modal are available to every site regardless of plan. Plan differences live in the Q-Tale service only (quota, voices, engines).

@@ -1017,6 +1017,9 @@ class Qtale_TTS_Shortcode {
 		return array(
 			'flags'    => plugins_url( 'assets/flags/', QTALE_TTS_FILE ),
 			'api_base' => 'https://qtale.no',
+			// The plan is already in the player config (tts_tier/credit) — the player
+			// must not look it up from the browser on every page view.
+			'credit_lookup' => '0',
 		);
 	}
 

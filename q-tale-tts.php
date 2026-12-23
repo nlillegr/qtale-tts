@@ -3,7 +3,7 @@
  * Plugin Name:       Q-Tale TTS
  * Plugin URI:        https://qtale.no/
  * Description:       Listen-to-this-article audio player for your posts. Nordic and Sámi voices, 25+ languages, optional translation. Requires a free or paid Q-Tale account.
- * Version:           2.9.0
+ * Version:           2.9.1
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            Nils Otto Lillegrein
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'QTALE_TTS_VERSION', '2.9.0' );
+define( 'QTALE_TTS_VERSION', '2.9.1' );
 define( 'QTALE_TTS_FILE', __FILE__ );
 define( 'QTALE_TTS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'QTALE_TTS_URL', plugin_dir_url( __FILE__ ) );

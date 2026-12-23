@@ -1,7 +1,7 @@
 /**
  * Q-Tale Player — portable embed for customer sites.
  *
- *   <script src="https://qtale.no/static/qtale-player.js" defer></script>
+ *   Served from qtale.no/static and bundled with the Q-Tale WordPress plugin.
  *   <div data-qtale-player
  *        data-style="odin"           (odin | tor — default: odin)
  *        data-theme="auto"           (auto | dark | light — default: auto)
