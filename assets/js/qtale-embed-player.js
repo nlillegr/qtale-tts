@@ -4,6 +4,7 @@
  * Served from qtale.no/static and bundled with the Q-Tale WordPress plugin
  * (loaded from the site itself there) — used when a [qtale-player id="..."] shortcode renders.
  *
+ * v2.9.2 (2026-12-23): flag images are hardened against host-theme image rules.
  * v2.9.1 (2026-12-23): no network request at page load (audio metadata is
  *   fetched on first interaction, credit lookup is skipped when the plugin
  *   supplies the plan), print is done in-page (no pop-up window, no
@@ -212,6 +213,9 @@
 .qte-lang-flagbtn.is-active{opacity:1;box-shadow:0 0 0 1.5px #2F6697,0 1px 4px rgba(47,102,151,.4);}
 .qte-lang-flag{display:inline-flex;width:19px;height:14px;border-radius:2px;overflow:hidden;}
 .qte-lang-flag img,.qte-lang-flag svg{display:block;width:100%;height:100%;object-fit:cover;}
+/* v2.9.2 — vertstemaets bilde-regler (lazy-/animasjonsklasser som setter opacity:0 eller height:auto,
+   f.eks. tagDiv «td-animation-stack») skal ikke kunne skjule flaggene. */
+.qte .qte-lang-flag img,.qte-lang-flag img{display:block !important;width:100% !important;height:100% !important;min-height:0 !important;max-width:none !important;margin:0 !important;padding:0 !important;object-fit:cover !important;opacity:1 !important;visibility:visible !important;transform:none !important;transition:none !important;animation:none !important;filter:none !important;}.qte-tx-flagbtn img{width:18px !important;height:13px !important;max-width:none !important;margin:0 !important;opacity:1 !important;visibility:visible !important;transform:none !important;transition:none !important;animation:none !important;}
 
 /* Lang dropdown (3+ langs eller cfg.lang_dropdown_on)
    2026-06-11: høyde 36px → 32px (matcher .qte-voice kjønn-toggle), og bytter

@@ -4,7 +4,7 @@ Tags: text-to-speech, tts, accessibility, audio, podcast
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.9.1
+Stable tag: 2.9.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -120,6 +120,9 @@ This plugin is a client for the Q-Tale text-to-speech service, operated by Activ
 * If you configure FTP, SFTP, Amazon S3, Wasabi, Cloudflare R2 or Backblaze B2 under Settings → Q-Tale TTS → Cloud Storage, Q-Tale's servers upload MP3 files older than the configured age to that backend once a day. This is your storage; the plugin only passes your credentials to Q-Tale.
 
 == Changelog ==
+
+= 2.9.2 =
+* Flag icons in the language switcher stay visible on themes that animate or lazy-fade content images (they could be rendered transparent and zero-height).
 
 = 2.9.1 =
 * A page view no longer makes any request to qtale.no: audio metadata (duration) is fetched when the reader first hovers, touches or focuses the player, and the plan lookup from the browser is gone (the plugin already knows the plan).
