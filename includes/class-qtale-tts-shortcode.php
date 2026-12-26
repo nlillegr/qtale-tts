@@ -397,8 +397,15 @@ class Qtale_TTS_Shortcode {
 				$key = self::embed_cache_key( $post_id, $design_id, $key_suffix, $text );
 				$c = get_transient( $key );
 				$url_found = '';
+				$stale_url = '';
 				if ( is_array( $c ) && ! empty( $c['audio_url'] ) ) {
-					$url_found = $c['audio_url'];
+					// 2.9.4: an address on the Q-Tale host that was stored before the audio moved
+					// to the publisher's own storage is looked up once more instead of served.
+					if ( $client && self::audio_needs_recheck( $key, $c['audio_url'] ) ) {
+						$stale_url = $c['audio_url'];
+					} else {
+						$url_found = $c['audio_url'];
+					}
 				}
 				// Negative cache: a combo known to have no audio is not re-looked-up
 				// remotely for 30 s, so rapid polling does not hammer the API.
@@ -421,7 +428,15 @@ class Qtale_TTS_Shortcode {
 						} else {
 							set_transient( $neg_key, 1, 30 );
 						}
+						// One recheck per stored address: once the API has answered, the result
+						// (new address, same address or none) stands for the rest of the cache period.
+						if ( $stale_url && ! is_wp_error( $found ) ) {
+							set_transient( 'qtale_tts_rechk_' . md5( $key ), 1, $ttl );
+						}
 					}
+				}
+				if ( ! $url_found && $stale_url ) {
+					$url_found = $stale_url; // lookup unavailable or nothing newer → keep what we had
 				}
 				if ( ! $url_found && is_array( $c ) && ! empty( $c['job_id'] ) && $client ) {
 					$st = $client->status( $c['job_id'] );
@@ -879,8 +894,12 @@ class Qtale_TTS_Shortcode {
 				$cache_key = self::embed_cache_key( $post_id, $design_id, $lang . '-' . $gender, $text );
 				$existing = get_transient( $cache_key );
 				if ( is_array( $existing ) && ! empty( $existing['audio_url'] ) ) {
-					self::_add_audio_url( $audio_urls, $lang, $gender, $existing['audio_url'], $picker );
-					continue;   // already warm → always serve it
+					// 2.9.4: a stored Q-Tale-host address awaiting its one recheck is left out of
+					// the page; the reader's play click resolves the current address (rest_embed_poll).
+					if ( ! self::audio_needs_recheck( $cache_key, $existing['audio_url'] ) ) {
+						self::_add_audio_url( $audio_urls, $lang, $gender, $existing['audio_url'], $picker );
+					}
+					continue;   // already warm → never regenerate
 				}
 				// v2.4: NO generation at render time. Audio is generated only when a
 				// reader actually clicks play/download (browser poll → rest_embed_poll),
@@ -974,6 +993,19 @@ class Qtale_TTS_Shortcode {
 		wp_register_style( $handle, false, array(), QTALE_TTS_VERSION, 'print' );
 		wp_enqueue_style( $handle );
 		wp_add_inline_style( $handle, $css );
+	}
+
+	/**
+	 * True when a stored audio address points at the Q-Tale host and has not yet been
+	 * looked up again. Audio for sites with their own storage is moved off that host;
+	 * a stored address from before the move would keep readers' browsers going there.
+	 */
+	private static function audio_needs_recheck( $cache_key, $url ) {
+		$host = strtolower( (string) wp_parse_url( (string) $url, PHP_URL_HOST ) );
+		if ( 'qtale.no' !== $host && '.qtale.no' !== substr( $host, -9 ) ) {
+			return false;
+		}
+		return false === get_transient( 'qtale_tts_rechk_' . md5( $cache_key ) );
 	}
 
 	private static function embed_cache_key( $post_id, $design_id, $lang, $text ) {
