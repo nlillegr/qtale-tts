@@ -4,9 +4,10 @@
  * Served from qtale.no/static and bundled with the Q-Tale WordPress plugin
  * (loaded from the site itself there) — used when a [qtale-player id="..."] shortcode renders.
  *
+ * v2.9.3 (2026-12-26): no warm-up on hover/touch/focus; the audio host is contacted
+ *   only when the reader presses play or download.
  * v2.9.2 (2026-12-23): flag images are hardened against host-theme image rules.
- * v2.9.1 (2026-12-23): no network request at page load (audio metadata is
- *   fetched on first interaction, credit lookup is skipped when the plugin
+ * v2.9.1 (2026-12-23): no network request at page load (credit lookup is skipped when the plugin
  *   supplies the plan), print is done in-page (no pop-up window, no
  *   document-write call, no generated script element), clipboard uses the async API only.
  *
@@ -932,7 +933,7 @@
     this.root  = root;
     this.audio = new Audio();
     this.audio.crossOrigin = 'anonymous';   // required for the Web Audio analyser (audio is served CORS *)
-    this.audio.preload = 'none';   // v2.9.1: nothing is fetched until the reader touches the player
+    this.audio.preload = 'none';   // nothing is fetched until the reader presses play
     // Cross-browser pitch preservation when playbackRate != 1 (Spotify-like)
     this.audio.preservesPitch = true;
     this.audio.mozPreservesPitch = true;
@@ -1014,22 +1015,8 @@
     if (srcUrl){
       this.audio.src = srcUrl;
     }
-    // v2.9.1: fetch duration/metadata on first interaction (hover, touch, keyboard focus)
-    // instead of at page load — a page view alone makes no request to the audio host.
-    {
-      const _self = this;
-      const _warm = function(){
-        if (_self._warmed) return;
-        _self._warmed = true;
-        try {
-          _self.audio.preload = 'metadata';
-          if (_self.audio.src && _self.audio.paused && _self.audio.readyState === 0) _self.audio.load();
-        } catch(_){}
-      };
-      ['pointerenter', 'touchstart', 'focusin'].forEach(function(ev){
-        root.addEventListener(ev, _warm, { once: true, passive: true });
-      });
-    }
+    // v2.9.3: no warm-up on hover/touch/focus. The audio host is contacted only when the
+    // reader presses play (or download); the duration appears once playback starts.
     // v2.4: do NOT poll/generate on load. TTS is triggered only when a reader
     // actually clicks play/download (or switches lang/voice) — see _bindControls.
     // This means page renders + cache-preload crawlers (e.g. WP Rocket Preload)
