@@ -932,7 +932,11 @@ class Qtale_TTS_Shortcode {
 		);
 		// Utility-bar/PDF-kontekst: artikkel-permalink + Q-Tale brand (per WP-locale) + innholds-selector
 		$data_attrs .= sprintf( ' data-permalink="%s"', esc_url( get_permalink( $post_id ) ) );
-		$data_attrs .= sprintf( ' data-pdf-brand="%s"', esc_attr( self::pdf_brand() ) );
+		$data_attrs .= sprintf( ' data-pdf-brand="%s"', esc_attr( self::local_only() ? 'Q-Tale' : self::pdf_brand() ) );
+		// 2.9.5: the PDF button asks this site for the PDF (the server builds it), so the
+		// reader's browser never talks to another host.
+		$pdf_src_lang = ! empty( $settings['source_language'] ) ? sanitize_key( $settings['source_language'] ) : 'no';
+		$data_attrs  .= sprintf( ' data-article-pdf-url="%s"', esc_url( rest_url( 'qtale-tts/v1/translation-pdf/' . $post_id . '/' . $pdf_src_lang ) ) );
 		$content_sel = trim( (string) ( $settings['pdf_content_selector'] ?? '' ) );
 		if ( '' === $content_sel ) {
 			$content_sel = '.entry-content, article .entry-content, article, .post-content, main';
@@ -1032,6 +1036,14 @@ class Qtale_TTS_Shortcode {
 		return apply_filters( 'qtale_pdf_brand', $brand );
 	}
 
+	/**
+	 * True in builds for sites that must not carry any reference to the Q-Tale host in
+	 * what is sent to the reader's browser (the build defines QTALE_TTS_LOCAL_ONLY).
+	 */
+	public static function local_only() {
+		return defined( 'QTALE_TTS_LOCAL_ONLY' ) && QTALE_TTS_LOCAL_ONLY;
+	}
+
 	/** Helper: append audio_url to map in picker (gendered) or single-voice mode. */
 	private static function _add_audio_url( &$audio_urls, $lang, $gender, $url, $picker ) {
 		if ( $picker ) {
@@ -1046,9 +1058,10 @@ class Qtale_TTS_Shortcode {
 
 	/** Shared JS config for the bundled players (flag icons + API host). */
 	private static function embed_assets_config() {
+		// 2.9.5: no service address in the page. The browser only needs the local flag
+		// folder; everything else goes through this site's own REST routes.
 		return array(
 			'flags'    => plugins_url( 'assets/flags/', QTALE_TTS_FILE ),
-			'api_base' => 'https://qtale.no',
 			// The plan is already in the player config (tts_tier/credit) — the player
 			// must not look it up from the browser on every page view.
 			'credit_lookup' => '0',

@@ -47,13 +47,20 @@
   // skriptet: /static/flags/ på qtale.no, assets/flags/ i pluginen (assets/js → ../flags).
   // Ingen CDN — alt serveres fra samme sted som skriptet.
   const ASSETS = (global.QTALE_EMBED_ASSETS && typeof global.QTALE_EMBED_ASSETS === 'object') ? global.QTALE_EMBED_ASSETS : {};
-  const API_BASE = String(ASSETS.api_base || 'https://qtale.no').replace(/\/+$/, '');
+  // v2.9.5 — QHOME er eneste sted leverandør-verten står. Plugin-bygg for nettsteder som ikke
+  // skal ha noen henvisning dit (lokal PDF, lokal lyd) setter den tom ved bygging; da finnes
+  // det verken lenker eller reserveadresser i skriptet, og alt går via nettstedets egen server.
+  const QHOME = 'https://qtale.no';
+  const QBRAND = QHOME ? QHOME.replace(/^https?:\/\//, '') : 'Q-Tale';
+  const API_BASE = String(ASSETS.api_base || QHOME).replace(/\/+$/, '');
   const _SELF = (typeof document !== 'undefined' && document.currentScript && document.currentScript.src) ? String(document.currentScript.src) : '';
   const _SELF_DIR = _SELF ? _SELF.replace(/[?#].*$/, '').replace(/\/[^/]*$/, '') : '';
   const LOCAL_FLAGS = (_SELF_DIR ? _SELF_DIR.replace(/\/js$/, '') : '/static') + '/flags';
   const FLAG_BASE = String(ASSETS.flags || LOCAL_FLAGS).replace(/\/+$/, '') + '/4x3/';
   const CREDIT_CACHE = {};
-  const CREDIT_HTML = '<a class="qte-credit" href="https://qtale.no/?utm_source=player&utm_medium=credit" target="_blank" rel="noopener">Lest opp av Q-Tale</a>';
+  const CREDIT_HTML = QHOME
+    ? '<a class="qte-credit" href="' + QHOME + '/?utm_source=player&utm_medium=credit" target="_blank" rel="noopener">Lest opp av Q-Tale</a>'
+    : '<span class="qte-credit">Lest opp av Q-Tale</span>';
 
   const CSS = `
 @keyframes qte-drop{from{opacity:0;transform:translateY(-4px);}to{opacity:1;transform:translateY(0);}}
@@ -1058,7 +1065,7 @@
   QtaleEmbedPlayer.prototype._device = function(){ return this._dev || 'desktop'; };
   QtaleEmbedPlayer.prototype._maybeCredit = function(){
     if (this._creditOn || this._creditChecked) return;
-    if (String(ASSETS.credit_lookup) === '0') return;   // v2.9.1: the plugin already told us the plan (cfg.tts_tier) — no lookup
+    if (String(ASSETS.credit_lookup) === '0' || !API_BASE) return;   // v2.9.1: the plugin already told us the plan (cfg.tts_tier) — no lookup
     let slug = '';
     const scan = (u) => { const m = typeof u === 'string' && u.match(/\/audio\/([a-z0-9-]+)\//i); if (m && !slug) slug = m[1].toLowerCase(); };
     Object.keys(this.audioByLang || {}).forEach(l => {
@@ -1767,7 +1774,7 @@
     const author    = meta.author_name || meta.author || '';
     const role      = meta.author_title || meta.role || '';
     const date      = meta.published_human || meta.date || '';
-    const brand     = (this.root.dataset.pdfBrand || 'qtale.no');
+    const brand     = (this.root.dataset.pdfBrand || QBRAND);
     const lang      = this._txCurrentLang || this.sourceLang || 'no';
     const accent    = (this.cfg && (this.cfg.tx_accent_light || this.cfg.accent_dark || this.cfg.accent)) || '#2F6697';   // print = lys bakgrunn
     const headSrc = permalink
@@ -1825,14 +1832,31 @@
   QtaleEmbedPlayer.prototype._utilPdf = function(){
     const self = this;
     const lang = this.sourceLang || 'no';
-    const ep   = this.root.dataset.pdfHtmlEndpoint || 'https://qtale.no/api/pdf-html';
+    const ep   = this.root.dataset.pdfHtmlEndpoint || (QHOME ? QHOME + '/api/pdf-html' : '');
     const win  = window.open('', '_blank');   // åpne SYNKRONT
+    const showPdf = (blob) => {
+      const pdfBlob = blob.type === 'application/pdf' ? blob : blob.slice(0, blob.size, 'application/pdf');
+      const obj = URL.createObjectURL(pdfBlob);
+      if (win) win.location.href = obj; else window.open(obj, '_blank');
+      setTimeout(() => URL.revokeObjectURL(obj), 60000);
+    };
+    const closeWin = () => { if (win){ try { win.close(); } catch(_){} } };
+    // v2.9.5 — WordPress: nettstedets egen server bygger PDF-en (data-article-pdf-url).
+    // Nettleseren snakker kun med nettstedet den allerede er på.
+    const local = this.root.dataset.articlePdfUrl || '';
+    if (local){
+      fetch(local, { credentials: 'same-origin' })
+        .then(r => r.ok ? r.blob() : Promise.reject(new Error('HTTP ' + r.status)))
+        .then(showPdf).catch(closeWin);
+      return;
+    }
+    if (!ep && !self.root.dataset.pdfEndpoint){ closeWin(); try { window.print(); } catch(_){} return; }
     this._collectArticleHTML(lang).then(res => {
       if (!res || !res.bodyHtml){
         // fallback: gammel hel-side-PDF (kun hvis vi ikke fant ren artikkel)
-        const u = (self.root.dataset.pdfEndpoint || 'https://qtale.no/api/pdf')
+        const u = (self.root.dataset.pdfEndpoint || (QHOME + '/api/pdf'))
           + '?url=' + encodeURIComponent(self.root.dataset.permalink || location.href)
-          + '&brand=' + encodeURIComponent(self.root.dataset.pdfBrand || 'qtale.no');
+          + '&brand=' + encodeURIComponent(self.root.dataset.pdfBrand || QBRAND);
         if (win) win.location.href = u; else window.open(u, '_blank');
         return;
       }
@@ -1840,7 +1864,7 @@
       const payload = {
         title:           meta.title || document.title || 'Q-Tale',
         body_html:       res.bodyHtml,
-        brand:           self.root.dataset.pdfBrand || 'qtale.no',
+        brand:           self.root.dataset.pdfBrand || QBRAND,
         audio:           (self._currentUrl && self._currentUrl()) || '',
         lang:            lang,
         source_url:      self.root.dataset.permalink || location.href,
@@ -2239,7 +2263,9 @@
             <button type="button" class="qte-tx-tool" data-tx-action="copy" aria-label="Kopier tekst" title="Kopier tekst">${COPY_SVG}</button>
             <button type="button" class="qte-tx-tool" data-tx-action="share" aria-label="Del" title="Del">${SHARE_SVG}</button>
           </div>
-          <a class="qte-tx-credit" href="https://qtale.no" target="_blank" rel="noopener noreferrer" title="Q-Tale AI Service">© ${new Date().getFullYear()} · AI Service by <b>Qtale.no</b></a>
+          ${QHOME
+            ? `<a class="qte-tx-credit" href="${QHOME}" target="_blank" rel="noopener noreferrer" title="Q-Tale AI Service">© ${new Date().getFullYear()} · AI Service by <b>Qtale.no</b></a>`
+            : `<span class="qte-tx-credit" title="Q-Tale AI Service">© ${new Date().getFullYear()} · AI Service by <b>Q-Tale</b></span>`}
           <button type="button" class="qte-tx-tool" data-tx-action="theme" aria-label="Bytt tema" title="Bytt mellom lyst og mørkt tema">${THEME_SVG}</button>
         </footer>
         <button type="button" class="qte-tx-totop" aria-label="Til toppen" title="Til toppen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></button>
@@ -2730,7 +2756,7 @@
       const url = tpl.replace('__LANG__', encodeURIComponent(lang));
       fetchPromise = fetch(url, { credentials: 'same-origin' });
     } else {
-      const ep = this.root.dataset.pdfHtmlEndpoint || 'https://qtale.no/api/pdf-html';
+      const ep = this.root.dataset.pdfHtmlEndpoint || (QHOME ? QHOME + '/api/pdf-html' : '');
       const postId = this.root.getAttribute('data-post-id') || '0';
       const cacheKey = 'qte-tx5-' + postId + '-' + lang;
       let body = '', meta = {};
@@ -2749,7 +2775,7 @@
       const payload = {
         title:           (meta && meta.title) || document.title || 'Q-Tale',
         body_html:       body,
-        brand:           this.root.dataset.pdfBrand || 'qtale.no',
+        brand:           this.root.dataset.pdfBrand || QBRAND,
         audio:           (this._currentUrl && this._currentUrl()) || '',
         lang:            lang,
         source_url:      this.root.dataset.permalink || location.href,
